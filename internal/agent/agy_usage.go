@@ -6,37 +6,26 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math"
-	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
 )
 
-// Antigravity's usage limits, read as T3 Code reads them: agy keeps nothing to
-// ask over ACP, so dv takes the access token agy keeps in its file and asks
-// the endpoint the Antigravity app asks, as that app. This is the user's own
-// choice, made knowing Google may count it as a third party using their login.
+// Antigravity's usage limits come from `agy usage --json`, the read-only
+// command agy has had since 1.5.22. Google supports only agy itself and its
+// ACP server for other apps: asking its internal quota API with agy's token,
+// as dv once did, can get the account flagged.
 
-// agyQuotaHosts are asked in this order, and the first to name a bucket wins:
-// a personal account is metered on the daily host. Tests point them elsewhere.
-var agyQuotaHosts = []string{"https://daily-cloudcode-pa.googleapis.com", "https://cloudcode-pa.googleapis.com"}
-
-func agyUserAgent() string {
-	return fmt.Sprintf("antigravity/hub/2.24.0 (aidev_client; os_type=%s; arch=%s; cl=963137146)", runtime.GOOS, runtime.GOARCH)
-}
+// agyUsageEvery is how often agy is started to read the limits. A start
+// costs about half a second and 180 MB while it runs, measured on 1.5.21.
+const agyUsageEvery = 2 * time.Minute
 
 type agyToken struct {
-	Token struct {
-		AccessToken string    `json:"access_token"`
-		Expiry      time.Time `json:"expiry"`
-	} `json:"token"`
-	Method string `json:"auth_method"`
-	Email  string `json:"id_token_email"`
+	Email string `json:"id_token_email"`
 }
 
 // agyTokenPath is where agy keeps its Google sign-in, when it keeps it in a
@@ -53,21 +42,12 @@ func agyTokenPath() string {
 	return filepath.Join(home, "antigravity-cli", "antigravity-oauth-token")
 }
 
-func readAgyToken() (agyToken, error) {
-	var t agyToken
-	b, err := os.ReadFile(agyTokenPath())
-	if err != nil {
-		return t, err
-	}
-	if err := json.Unmarshal(b, &t); err != nil || t.Token.AccessToken == "" {
-		return t, errors.New("agy's sign-in file holds no token")
-	}
-	return t, nil
-}
-
 // AgyAccount is who agy is signed in as, "" when unknown.
 func AgyAccount() string {
-	t, _ := readAgyToken()
+	var t agyToken
+	if b, err := os.ReadFile(agyTokenPath()); err == nil {
+		json.Unmarshal(b, &t)
+	}
 	return t.Email
 }
 
@@ -79,7 +59,7 @@ var agyLimits struct {
 }
 
 // AgyUsage is how much of the Antigravity plan's limits is used, nil while
-// unknown. Once a minute old it is asked again, apart.
+// unknown. Once agyUsageEvery old it is asked again, apart.
 func AgyUsage() *Usage {
 	u := &agyLimits
 	u.Lock()
@@ -99,70 +79,69 @@ func AgyUsage() *Usage {
 		u.Lock()
 		defer u.Unlock()
 		u.asking = false
-		u.next = time.Now().Add(time.Minute)
-		if err == nil {
+		u.next = time.Now().Add(agyUsageEvery)
+		switch {
+		case err == nil:
 			u.usage = usage
+		case errors.Is(err, errAgyNoUsage), errors.Is(err, errAgySignedOut):
+			u.usage = nil
 		}
 	}()
 	return u.usage
 }
 
-// errAgyTokenOld is a token agy has not renewed lately. agy renews it as it
-// runs; dv does not start agy to, as each start unpacks it, and keeps the
-// limits last heard until agy runs again, in a session or a terminal.
-var errAgyTokenOld = errors.New("agy's sign-in has expired until agy runs again")
+var (
+	errAgyNoUsage   = errors.New("agy is older than 1.5.22, which first tells its usage")
+	errAgySignedOut = errors.New("agy isn't signed in")
+)
 
 func readAgyLimits(ctx context.Context) (*Usage, error) {
-	t, err := readAgyToken()
-	if err != nil {
-		return nil, err
+	cmd := exec.CommandContext(ctx, agyPath(), "usage", "--json")
+	cmd.Env = append(agyEnv(), "AGY_CLI_DISABLE_AUTO_UPDATE=true")
+	cmd.Dir = os.TempDir()
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	ownGroup(cmd)
+	cmd.Cancel = func() error { killGroup(cmd); return nil }
+	if err := cmd.Run(); err != nil {
+		msg := stderr.String()
+		switch {
+		case strings.Contains(msg, `unexpected argument "usage"`):
+			return nil, errAgyNoUsage
+		case strings.Contains(strings.ToLower(msg), "please sign in"):
+			return nil, errAgySignedOut
+		}
+		return nil, fmt.Errorf("agy usage: %w", err)
 	}
-	if time.Until(t.Token.Expiry) < time.Minute {
-		return nil, errAgyTokenOld
+	var out struct {
+		Status  string `json:"status"`
+		Command struct {
+			Data struct {
+				Groups []struct {
+					Name    string      `json:"name"`
+					Buckets []agyBucket `json:"buckets"`
+				} `json:"groups"`
+			} `json:"data"`
+		} `json:"command"`
 	}
-	hosts := agyQuotaHosts
-	if t.Method == "oauth-business" {
-		hosts = []string{hosts[1], hosts[0]}
+	if err := json.Unmarshal(stdout.Bytes(), &out); err != nil {
+		return nil, fmt.Errorf("agy usage: %w", err)
 	}
-	type reply struct {
-		buckets []agyBucket
-		err     error
+	if out.Status != "SUCCESS" {
+		return nil, fmt.Errorf("agy usage: %s", out.Status)
 	}
-	replies := make([]reply, len(hosts))
-	var wg sync.WaitGroup
-	for i, host := range hosts {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			b, err := askAgyQuota(ctx, host, t.Token.AccessToken)
-			replies[i] = reply{b, err}
-		}()
-	}
-	wg.Wait()
-	now := time.Now()
-	seen := map[string]bool{}
 	var all []agyBucket
-	var firstErr error
-	for _, r := range replies {
-		firstErr = errors.Join(firstErr, r.err)
-		for _, b := range r.buckets {
-			if !seen[b.ID] {
-				seen[b.ID] = true
-				all = append(all, b)
-			}
+	for _, g := range out.Command.Data.Groups {
+		for _, b := range g.Buckets {
+			b.group = strings.TrimSpace(g.Name)
+			all = append(all, b)
 		}
 	}
-	if len(all) == 0 {
-		return nil, cmpErr(firstErr, errors.New("Antigravity gave no quota"))
+	u := agyUsageFrom(all)
+	if u == nil {
+		return nil, errors.New("Antigravity gave no quota")
 	}
-	return agyUsageFrom(all, now), nil
-}
-
-func cmpErr(a, b error) error {
-	if a != nil {
-		return a
-	}
-	return b
+	return u, nil
 }
 
 func cmpStr(a, b string) string {
@@ -173,51 +152,11 @@ func cmpStr(a, b string) string {
 }
 
 type agyBucket struct {
-	ID          string   `json:"bucketId"`
-	Window      string   `json:"window"`
-	Remaining   *float64 `json:"remainingFraction"`
-	ResetTime   string   `json:"resetTime"`
-	Description *string  `json:"description"`
-	Disabled    bool     `json:"disabled"`
-	group       string
-}
-
-func askAgyQuota(ctx context.Context, host, token string) ([]agyBucket, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, host+"/v1internal:retrieveUserQuotaSummary", bytes.NewReader([]byte("{}")))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("User-Agent", agyUserAgent())
-	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s: %s", host, resp.Status)
-	}
-	var r struct {
-		Groups []struct {
-			Name    string      `json:"displayName"`
-			Buckets []agyBucket `json:"buckets"`
-		} `json:"groups"`
-		Buckets []agyBucket `json:"buckets"`
-	}
-	if err := json.Unmarshal(body, &r); err != nil {
-		return nil, err
-	}
-	out := r.Buckets
-	for _, g := range r.Groups {
-		for _, b := range g.Buckets {
-			b.group = strings.TrimSpace(g.Name)
-			out = append(out, b)
-		}
-	}
-	return out, nil
+	ID        string   `json:"id"`
+	Window    string   `json:"window"`
+	Remaining *float64 `json:"remaining_fraction"`
+	ResetTime string   `json:"reset_time"`
+	group     string
 }
 
 var agyWindows = map[string]int64{"5h": 5 * 60, "weekly": 7 * 24 * 60}
@@ -225,18 +164,17 @@ var agyWindows = map[string]int64{"5h": 5 * 60, "weekly": 7 * 24 * 60}
 // agyUsageFrom lays the buckets out as a plan's limits: Gemini's five-hour
 // and weekly ones as the plan's own, the rest - the Claude and GPT models'
 // shared allowance, Gemini's metered-apart models - each under its name.
-func agyUsageFrom(buckets []agyBucket, now time.Time) *Usage {
+func agyUsageFrom(buckets []agyBucket) *Usage {
 	u := &Usage{}
 	for _, b := range buckets {
-		if b.Disabled || b.Remaining == nil || math.IsNaN(*b.Remaining) {
+		if b.Remaining == nil || math.IsNaN(*b.Remaining) {
 			continue
 		}
 		window := agyWindows[b.Window]
-		l := &Limit{Percent: (1 - math.Max(0, math.Min(1, *b.Remaining))) * 100, Window: window, ResetsAt: b.ResetTime}
-		// Untouched, a bucket reports a whole window from now, which is no reset.
-		if reset, err := time.Parse(time.RFC3339, b.ResetTime); err == nil && *b.Remaining == 1 && b.Description == nil && window > 0 &&
-			reset.Sub(now.Add(time.Duration(window)*time.Minute)).Abs() <= time.Minute {
-			l.ResetsAt = ""
+		l := &Limit{Percent: (1 - math.Max(0, math.Min(1, *b.Remaining))) * 100, Window: window}
+		// An untouched bucket's window hasn't started, and resets at the Unix epoch.
+		if reset, err := time.Parse(time.RFC3339, b.ResetTime); err == nil && reset.Unix() > 0 {
+			l.ResetsAt = b.ResetTime
 		}
 		family := ""
 		switch {
