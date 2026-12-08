@@ -16,7 +16,7 @@ import { setPaths } from "./links.js";
 import AgentView, { attachKey, ModelsSettings, RESUME } from "./Agent.jsx";
 import TerminalView, { leavesArrows, useTerminals } from "./Terminal.jsx";
 import BoardView, {
-  CommitRange, commitRev, Guide, GuideStep, pickOf, readRange, stepAim, stepPlaces, stretchOf, UNCOMMITTED, useBoard, useCommitRange, useGuideMarks, useTicketGuide, worktreeAt,
+  CommitRange, commitRev, Guide, GuideStep, pickOf, readRange, ReviewsSettings, stepAim, stepPlaces, stretchOf, UNCOMMITTED, useBoard, useCommitRange, useGuideMarks, useTicketGuide, worktreeAt,
 } from "./Board.jsx";
 import AgentPrompt, { useAgentEvents } from "./AgentPrompt.jsx";
 import { Notices, say, useAppBadge, useHubActivity, useNotices, waitingIn } from "./Notices.jsx";
@@ -489,7 +489,8 @@ export default function App() {
         const d = await api.diffList(scope);
         if (gen !== loadGen.current) return;
         d.files?.sort((a, b) => compareTreePaths(a.path, b.path));
-        versionRef.current = d.version;
+        // A worktree's version isn't the checkout's the poll compares it with.
+        if (!scope.in) versionRef.current = d.version;
         setDiff(d);
         setError("");
         // Dropping cached file bodies is what makes a reload (r) honest: each
@@ -577,7 +578,7 @@ export default function App() {
     const d = await api.diffList(scope);
     if (gen !== loadGen.current) return;
     d.files?.sort((a, b) => compareTreePaths(a.path, b.path));
-    versionRef.current = d.version;
+    if (!scope.in) versionRef.current = d.version;
 
     const before = new Map(was.files.map((f) => [f.path, f]));
     const files = (d.files || []).map((f) => {
@@ -590,7 +591,7 @@ export default function App() {
       JSON.stringify([d.scope, d.head, d.uncommitted]) === JSON.stringify([was.scope, was.head, was.uncommitted]);
     // The same diff over different files: an edit outside it, or anything at
     // all in a folder outside git. Code mode reads those files still.
-    if (unchanged) return setRepoAt((n) => n + 1);
+    if (unchanged) return scope.in || setRepoAt((n) => n + 1);
 
     const byPath = new Map(files.map((f) => [f.path, f]));
     applyInPlace(() => {
@@ -606,6 +607,12 @@ export default function App() {
 
   const [offline, setOffline] = useState(false);
   useVersionPoll(versionRef, liveUpdate, onNotes, setOffline);
+  // The checkout's version doesn't move with a ticket's worktree, so that is listed again on its own.
+  useEffect(() => {
+    if (!scope.in) return;
+    const tick = setInterval(() => document.visibilityState === "visible" && liveUpdate(), 5000);
+    return () => clearInterval(tick);
+  }, [scope.in, liveUpdate]);
 
   // A file that changed while a comment was being written there catches up
   // once the composer closes. Deferred a tick, because the swap renders
@@ -620,7 +627,9 @@ export default function App() {
 
   // The Diff toggle counts uncommitted files wherever the page is not showing them.
   const showingUncommitted = mode === "diff" && [diff?.scope.kind, diff?.scope.picked].includes("working");
-  const uncommittedElsewhere = showingUncommitted ? 0 : diff?.uncommitted || 0;
+  // Listed in a ticket's worktree, the count is the worktree's, not this checkout's.
+  const ownUncommitted = scope.in ? 0 : diff?.uncommitted || 0;
+  const uncommittedElsewhere = showingUncommitted ? 0 : ownUncommitted;
 
   const generatedCount = useMemo(() => (diff?.files || []).filter((f) => f.generated).length, [diff]);
   // A board ticket's branch, as "Open in Code view" shows it, comes with the
@@ -651,11 +660,18 @@ export default function App() {
   const ticketFrom = guideStep != null ? null : readCommits?.from;
   const ticketTo = guideStep != null ? null : readCommits?.to;
   const ticketBase = shownTicket?.changes?.slice(0, shownTicket.changes.indexOf("..."));
+  // In Build, read in its worktree, as the ticket does: the checkout has only
+  // the branch's commits, not the builder's work on top.
+  const ticketBuilding = shownTicket?.t.stage === "build" && !!shownTicket.t.worktree && !!ticketBase;
   useEffect(() => {
     if (!shownTicket || !ticketBase || scope.kind !== "custom") return;
-    const rev = commitRev(ticketBase, shownTicket.t.branch, ticketFrom, ticketTo);
-    if (scope.rev !== rev || scope.ticket !== shownTicket.t.id || !!scope.own !== !!ticketFrom) setScope({ kind: "custom", rev, ticket: shownTicket.t.id, own: !!ticketFrom });
-  }, [shownTicket, ticketBase, ticketFrom, ticketTo]);
+    const id = shownTicket.t.id;
+    const within = ticketBuilding ? id : undefined;
+    const rev =
+      ticketBuilding && !ticketTo ? (ticketFrom ? `${ticketFrom.slice(0, 12)}..` : `${ticketBase}...`) : commitRev(ticketBase, shownTicket.t.branch, ticketFrom, ticketTo);
+    if (scope.rev !== rev || scope.ticket !== id || scope.in !== within || !!scope.own !== !!ticketFrom)
+      setScope({ kind: "custom", rev, ticket: id, in: within, own: !!ticketFrom });
+  }, [shownTicket, ticketBase, ticketBuilding, ticketFrom, ticketTo]);
 
   // Any other comparison over more than one commit, or commits and work not
   // yet committed, is read a stretch at a time too: the stretch is a custom
@@ -677,10 +693,12 @@ export default function App() {
     [span],
   );
   // The stretch read, of a ticket's commits or this comparison's stops.
-  const stretch = shownTicket ? stretchOf(ticketCommits, ticketFrom, ticketTo) : stretchOf(spanStops, scope.within ? scope.from : null, scope.within ? scope.to : null);
-  const stretchStops = shownTicket ? ticketCommits : spanStops;
+  const ticketHasU = ticketBuilding && scope.in === shownTicket.t.id && diff?.uncommitted > 0;
+  const ticketStops = useMemo(() => (ticketHasU ? [...ticketCommits, UNCOMMITTED] : ticketCommits), [ticketCommits, ticketHasU]);
+  const stretch = shownTicket ? stretchOf(ticketStops, ticketFrom, ticketTo) : stretchOf(spanStops, scope.within ? scope.from : null, scope.within ? scope.to : null);
+  const stretchStops = shownTicket ? ticketStops : spanStops;
   const pickStretch = (l, h) => {
-    if (shownTicket) return pickCommits(pickOf(ticketCommits, l, h));
+    if (shownTicket) return pickCommits(pickOf(ticketStops, l, h));
     if (l === 0 && h === spanStops.length - 1) return setScope(whole);
     const { from, to } = pickOf(spanStops, l, h);
     const start = (from || span.base).slice(0, 12);
@@ -973,7 +991,11 @@ export default function App() {
   const findQuery = useDebounced(find?.query ?? "", 120);
   const findSpec = find && { ...find, query: findQuery };
   const compiled = useMemo(() => findSpec && findRegExp(findSpec), [findQuery, find?.caseSens, find?.wholeWord, find?.regex, !!find]);
-  const findPaths = useMemo(() => (mode === "code" ? (codePath ? [codePath] : []) : files.map((f) => f.path)), [mode, codePath, files]);
+  // find stays set when switching to a mode without the bar, which searches nothing.
+  const findPaths = useMemo(
+    () => (mode === "code" ? (codePath ? [codePath] : []) : mode === "diff" ? files.map((f) => f.path) : []),
+    [mode, codePath, files],
+  );
   // In the diff a file's header path is found too, expanded or not; in Code
   // mode the one header is the file already open, so only its lines are.
   // One file at a time, the files not shown publish nothing, so find lays them
@@ -1006,7 +1028,7 @@ export default function App() {
         for (const m of head.list) list.push(m);
       }
       const body = bodies.current[mode].get(path) || (mode === "diff" && oneFile && unshown(path));
-      const f = body && fileMatches(path, body, compiled.re);
+      const f = body ? fileMatches(path, body, compiled.re) : null;
       if (!f?.list.length) continue;
       byFile.set(path, f.byLine);
       for (const m of f.list) list.push(m);
@@ -1126,7 +1148,7 @@ export default function App() {
   // in Code mode the browser's own find stays: those draw every line.
   useEffect(() => {
     const onKey = (e) => {
-      if (promptRef.current || document.querySelector(".backdrop") || modeRef.current === "agent" || modeRef.current === "terminal") return;
+      if (promptRef.current || document.querySelector(".backdrop") || ["agent", "terminal", "board"].includes(modeRef.current)) return;
       if (modeRef.current === "code" && codeRef.current?.querySelector(".md-preview")) return;
       if (isFindKey(e)) {
         e.preventDefault();
@@ -2861,6 +2883,7 @@ export default function App() {
           update={update}
           actions={<ActionsSettings />}
           ask={<AskSettings />}
+          board={modes.includes("board") ? <ReviewsSettings models={agents[""].models} /> : null}
           models={agent.available ? <ModelsSettings models={agent.models || []} onChanged={loadSessions} /> : null}
           tab={overlay.tab}
         />
@@ -2886,7 +2909,7 @@ export default function App() {
               offline,
               diff,
               files,
-              uncommitted: diff?.uncommitted || 0,
+              uncommitted: ownUncommitted,
               viewedCount: files.filter((f) => viewed.has(f.path)).length,
               scope,
               onScope: setScope,

@@ -144,8 +144,9 @@ export function useRoom(open, ref, down = false) {
 // gear, { id, title, panel }, puts a settings button on that choice, which
 // turns the menu to the panel. button is its button's class; down opens it
 // downwards, as from a header. search, its placeholder, puts a box over a long
-// list that narrows it by what is typed, Enter taking the first left.
-export function Picker({ label, title, choices, value, onPick, gear, button = "mini", down = false, search }) {
+// list that narrows it by what is typed, Enter taking the first left. multi
+// keeps it open as each is picked, value then being those picked.
+export function Picker({ label, title, choices, value, onPick, gear, button = "mini", down = false, search, multi = false }) {
   const [open, setOpen] = useState(false);
   const [setting, setSetting] = useState(false);
   const [q, setQ] = useState("");
@@ -155,7 +156,7 @@ export function Picker({ label, title, choices, value, onPick, gear, button = "m
   const shown = words ? choices.filter((c) => `${typeof c.label === "string" ? c.label : c.id} ${c.tag || ""}`.toLowerCase().includes(words)) : choices;
   const pick = (id) => {
     onPick(id);
-    setOpen(false);
+    if (!multi) setOpen(false);
     setQ("");
   };
   return (
@@ -185,7 +186,7 @@ export function Picker({ label, title, choices, value, onPick, gear, button = "m
             ? gear.panel
             : shown.map((c) => {
                 const row = (
-                  <button key={c.id} className={cx(c.id === value && "on")} onClick={() => pick(c.id)}>
+                  <button key={c.id} className={cx((multi ? value.includes(c.id) : c.id === value) && "on")} aria-pressed={multi ? value.includes(c.id) : undefined} onClick={() => pick(c.id)}>
                     <span className="model-name">
                       {c.label}
                       {c.tag && <span className="model-tag">{c.tag}</span>}

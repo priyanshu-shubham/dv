@@ -20,6 +20,7 @@ import (
 
 	"dv/internal/gateway"
 	"dv/internal/permit"
+	"dv/internal/quiet"
 	"dv/internal/store"
 )
 
@@ -249,13 +250,16 @@ func (p *proc) startLocked(name string) error {
 	// A note the reader wrote when allowing a call can only reach Claude beside
 	// the call's result, which the PostToolUse hook is how dv hears of. The
 	// PreToolUse one is how AutoAskEdits puts an edit to the user: auto mode
-	// still asks about a call a hook says to.
+	// still asks about a call a hook says to. It also holds each call while
+	// another agent's quiet run measures, for longer than Claude Code would
+	// wait on a hook by default.
 	go func() {
 		p.request(context.Background(), map[string]any{
 			"subtype": "initialize",
 			"hooks": map[string]any{
-				"PostToolUse": []any{map[string]any{"matcher": nil, "hookCallbackIds": []string{"note"}}},
-				"PreToolUse":  []any{map[string]any{"matcher": editTools, "hookCallbackIds": []string{"edit"}}},
+				"PostToolUse":        []any{map[string]any{"matcher": nil, "hookCallbackIds": []string{"note"}}},
+				"PostToolUseFailure": []any{map[string]any{"matcher": nil, "hookCallbackIds": []string{"failed"}}},
+				"PreToolUse":         []any{map[string]any{"matcher": nil, "hookCallbackIds": []string{"pre"}, "timeout": quietHold}},
 			},
 		})
 		p.refresh()
@@ -264,6 +268,7 @@ func (p *proc) startLocked(name string) error {
 }
 
 func (p *proc) turnOver() {
+	quiet.EndAll(int(p.pid.Load()))
 	model, effort := p.refresh()
 	p.mu.Lock()
 	keep := p.modelCmd > 0 && model != ""
@@ -313,6 +318,7 @@ func (p *proc) wait(cmd *exec.Cmd, stdout *os.File, read, exited chan struct{}, 
 	if errors.Is(err, exec.ErrWaitDelay) {
 		err = nil // it exited well, leaving its stderr held open
 	}
+	quiet.EndAll(cmd.Process.Pid)
 	// What it wrote last is read, unless something it left running holds its
 	// output open, which would keep the reading going for good.
 	select {
@@ -741,6 +747,7 @@ func (p *proc) control(id string, raw json.RawMessage) {
 		Tool        string            `json:"tool_name"`
 		Input       json.RawMessage   `json:"input"`
 		Suggestions []json.RawMessage `json:"permission_suggestions"`
+		CallID      string            `json:"tool_use_id"`
 	}
 	json.Unmarshal(raw, &r)
 	switch r.Subtype {
@@ -760,6 +767,7 @@ func (p *proc) control(id string, raw json.RawMessage) {
 		delete(p.asks, id)
 		p.mu.Unlock()
 		if a == nil {
+			quiet.End(int(p.pid.Load()), r.CallID)
 			return // Claude Code withdrew the question, or stopped
 		}
 		// A bare yes to a plan leaves Claude Code asking before edits, which is
@@ -773,6 +781,9 @@ func (p *proc) control(id string, raw json.RawMessage) {
 		if _, ok := d["updatedInput"]; !ok && d["behavior"] == "allow" {
 			d["updatedInput"] = r.Input
 		}
+		if d["behavior"] != "allow" {
+			quiet.End(int(p.pid.Load()), r.CallID)
+		}
 		p.respond(id, d)
 		// Approving a plan says which mode to go on in.
 		if mode := modeSet(d); mode != "" {
@@ -784,23 +795,42 @@ func (p *proc) control(id string, raw json.RawMessage) {
 
 	case "hook_callback":
 		var hook struct {
-			Event string          `json:"hook_event_name"`
-			Tool  string          `json:"tool_name"`
-			Input json.RawMessage `json:"tool_input"`
+			Event  string          `json:"hook_event_name"`
+			Tool   string          `json:"tool_name"`
+			Input  json.RawMessage `json:"tool_input"`
+			CallID string          `json:"tool_use_id"`
 		}
 		json.Unmarshal(r.Input, &hook)
+		agent := int(p.pid.Load())
 		var out any = map[string]any{}
 		if hook.Event == "PreToolUse" {
+			ctx, cancel := context.WithCancel(context.Background())
 			p.mu.Lock()
-			ask := p.mode == AutoAskEdits
+			p.asks[id] = cancel
+			p.mu.Unlock()
+			quiet.Hold(ctx, agent)
+			p.mu.Lock()
+			delete(p.asks, id)
+			p.mu.Unlock()
+			cancel()
+			if hook.CallID != "" {
+				quiet.Begin(agent, hook.CallID)
+			}
+			p.mu.Lock()
+			ask := p.mode == AutoAskEdits && slices.Contains(editTools, hook.Tool)
 			p.mu.Unlock()
 			if ask && !(p.unasked != nil && p.unasked(editedPath(hook.Input))) {
 				out = map[string]any{"hookSpecificOutput": map[string]any{
 					"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": "Auto, ask before edits",
 				}}
 			}
-		} else if note := p.broker.TakeNote(p.id, hook.Tool, hook.Input); note != "" {
-			out = map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "PostToolUse", "additionalContext": note}}
+		} else {
+			quiet.End(agent, hook.CallID)
+			if hook.Event == "PostToolUse" {
+				if note := p.broker.TakeNote(p.id, hook.Tool, hook.Input); note != "" {
+					out = map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "PostToolUse", "additionalContext": note}}
+				}
+			}
 		}
 		p.respond(id, out)
 
@@ -851,8 +881,12 @@ func (p *proc) planning(m *message) {
 // put to the user as in Ask before edits. Commands still go to the classifier.
 const AutoAskEdits = "autoAskEdits"
 
-// editTools are the calls AutoAskEdits asks about, as a hook matcher.
-const editTools = "Edit|Write|NotebookEdit"
+// editTools are the calls AutoAskEdits asks about.
+var editTools = []string{"Edit", "Write", "NotebookEdit"}
+
+// quietHold is how long, in seconds, a tool call may be held for another
+// agent's quiet run before Claude Code lets it go ahead regardless.
+const quietHold = 3 * 60 * 60
 
 // outlives is how long after Claude Code exits its output is still read from,
 // in case something it left running holds that open.

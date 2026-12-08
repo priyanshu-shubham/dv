@@ -21,17 +21,6 @@ import (
 	"dv/internal/term"
 )
 
-// scopeFromRequest reads the scope the client is viewing. Callers get the
-// resolved scope or an HTTP error already written.
-func (s *Server) scopeFromRequest(w http.ResponseWriter, r *http.Request) (*gitx.Scope, bool) {
-	sc, err := resolveQuery(s.repo, r.URL.Query())
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return nil, false
-	}
-	return sc, true
-}
-
 // resolveQuery is the scope a request names; with own=1, a stretch of a
 // branch's commits read as its own changes, leaving out what it merged in.
 func resolveQuery(repo *gitx.Repo, q url.Values) (*gitx.Scope, error) {
@@ -42,8 +31,9 @@ func resolveQuery(repo *gitx.Repo, q url.Values) (*gitx.Scope, error) {
 	return sc, err
 }
 
-// diffIn is scopeFromRequest for the checkout, or with in=<ticket> for that
-// ticket's worktree, whose uncommitted work the checkout can't see.
+// diffIn is the scope the client is viewing, in the checkout or with
+// in=<ticket> in that ticket's worktree, whose uncommitted work the checkout
+// can't see. Callers get it or an HTTP error already written.
 func (s *Server) diffIn(w http.ResponseWriter, r *http.Request) (*gitx.Repo, *gitx.Scope, bool) {
 	tree, err := s.treeIn(r)
 	if err != nil {
@@ -260,16 +250,16 @@ func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, fmt.Errorf("path is required"))
 		return
 	}
-	var sc *gitx.Scope
+	repo, sc := s.repo, (*gitx.Scope)(nil)
 	if q.Get("side") != "" {
 		var ok bool
-		if sc, ok = s.scopeFromRequest(w, r); !ok {
+		if repo, sc, ok = s.diffIn(w, r); !ok {
 			return
 		}
 	}
 	// The page shows media from /api/media; here it learns only which version.
 	if media := gitx.MediaType(path); media != "" && media != gitx.SVG {
-		stamp, at, err := s.repo.StampAt(path, sc, q.Get("side") == "old")
+		stamp, at, err := repo.StampAt(path, sc, q.Get("side") == "old")
 		if err != nil {
 			writeErr(w, http.StatusNotFound, err)
 			return
@@ -277,7 +267,7 @@ func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"path": path, "media": media, "stamp": stamp, "at": at})
 		return
 	}
-	lines, at, err := s.repo.FileAt(path, sc, q.Get("side") == "old")
+	lines, at, err := repo.FileAt(path, sc, q.Get("side") == "old")
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
@@ -305,11 +295,11 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnsupportedMediaType, fmt.Errorf("%s is not an image, video or sound", path))
 		return
 	}
-	sc, ok := s.scopeFromRequest(w, r)
+	repo, sc, ok := s.diffIn(w, r)
 	if !ok {
 		return
 	}
-	f, modified, err := s.repo.OpenAt(path, sc, r.URL.Query().Get("side") == "old")
+	f, modified, err := repo.OpenAt(path, sc, r.URL.Query().Get("side") == "old")
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
@@ -387,16 +377,16 @@ func viewPath(p string) (string, error) {
 // apart from that what git ignores, with the contents of each ignored folder
 // named in open.
 func (s *Server) handleTree(w http.ResponseWriter, r *http.Request) {
-	sc, ok := s.scopeFromRequest(w, r)
+	repo, sc, ok := s.diffIn(w, r)
 	if !ok {
 		return
 	}
-	files, err := s.repo.SideFiles(sc)
+	files, err := repo.SideFiles(sc)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	ignored, err := s.repo.Ignored(sc, r.URL.Query()["open"])
+	ignored, err := repo.Ignored(sc, r.URL.Query()["open"])
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return

@@ -12,7 +12,7 @@ import { applyRanges, ensureLanguage, escapeHtml, highlightLines, langReady } fr
 import { findRegExp } from "./find.js";
 import { MarkdownDocument, Media, previewKind, PreviewToggle, SvgPreview } from "./Preview.jsx";
 import {
-  IconAsk, IconBack, IconBell, IconBolt, IconFile, IconGauge, IconLayers, IconLock, IconPalette, IconRefresh, IconSearch, IconServer, IconShell, IconSpark, IconSplit, IconSymbol, IconX,
+  IconAsk, IconBack, IconBell, IconBolt, IconCheck, IconFile, IconGauge, IconLayers, IconLock, IconPalette, IconRefresh, IconSearch, IconServer, IconShell, IconSpark, IconSplit, IconSymbol, IconX,
 } from "./icons.jsx";
 import { MachineSetting } from "./Machine.jsx";
 import { tabIconJPEG, tabIconURL } from "./favicon.js";
@@ -1062,6 +1062,7 @@ export function SettingsOverlay({
   update,
   actions,
   ask,
+  board,
   models,
   tab: opening,
 }) {
@@ -1082,6 +1083,7 @@ export function SettingsOverlay({
     ...(terminal ? [["terminal", "Terminal", IconShell, "Copying and typing"]] : []),
     ...(ask ? [["ask", "Ask", IconAsk, "The Ask panel's prompts"]] : []),
     ...(actions ? [["actions", "Actions", IconBolt, "Commands and prompts to run"]] : []),
+    ...(board ? [["board", "Board", IconCheck, "Low-risk merging, agent reviews"]] : []),
     ["server", "Server", IconServer, update ? `dv v${update.latest} is out` : "Version and restart"],
     ["monitor", "Monitor", IconGauge, trouble ? troubleTitle[trouble] : "This computer, and dv's logs"],
   ];
@@ -1283,6 +1285,7 @@ export function SettingsOverlay({
         )}
         {tab === "ask" && ask}
         {tab === "actions" && actions}
+        {tab === "board" && board}
         {tab === "server" && (
           <>
             <UpdateCheck settings={settings} onChange={onChange} />

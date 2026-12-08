@@ -32,6 +32,11 @@ Any session, for the board of the repository it works in:
             [--after ID] [--not-after ID] [--priority P]
                                      changes a ticket; --request reads its new request from stdin.
                                      Title and request change only while it is in the Inbox
+  quiet [--wait 10m] -- command [args]
+                                     runs a benchmark or other timing-sensitive command on an idle
+                                     machine: every other dv agent waits at its next tool call, and
+                                     it waits for their running commands and the CPU to settle, or
+                                     gives up (exit status 3) without running it
 
 --label, --after and --stage repeat, or take a comma-separated list. Stages
 are inbox, scope, plan, build, review and merged; priorities urgent, high,
@@ -48,7 +53,8 @@ ticket and role dv started the session for.
   nothing "why"                      tells the reader the ticket needs no change, with the evidence
   risk low|normal|high "why"         the planner sets the change's risk
   split [--after ID] "title"         files a sub-ticket; its ticket comes on stdin
-  suggest "title"                    offers the reader a follow-up; its request comes on stdin
+  suggest "title" [--label L]        offers the reader a follow-up; its request comes on stdin.
+                                     --label gives its labels in place of the ticket's
   file "title" [--label L] [--after ID]
                                      files a follow-up in the Inbox; its request comes on stdin
   guide                              the reviewer's guide to the branch for the reader, JSON on stdin
@@ -58,23 +64,26 @@ ticket and role dv started the session for.
   answer --source S "answer"         the planner answers the builder, the scoper the planner
   reply <ID> changed|answered "..."  answers one of the reader's comments on what you wrote
   finding "text"                     the reviewer records a finding
+  escalate "why"                     the reviewer of part of the branch asks for a full review
   verdict <ID> fixed|rejected "why"  the builder answers a finding
   recheck <ID> holds|fails "note"    the reviewer checks an answer
 
 A scoper acts on one of its sub-tickets with --for ID: show, write ticket,
-answer.
+answer. So does a planner whose plan is built slice by slice, on a slice:
+show, answer.
 `
 
 // verbFlags are the flags each verb reads, so one given to another verb is
 // refused rather than dropped.
 var verbFlags = map[string][]string{
-	"file":   {"label", "after"},
-	"split":  {"after"},
-	"answer": {"source", "for"},
-	"show":   {"for"},
-	"write":  {"for"},
-	"list":   {"stage", "label", "all", "full"},
-	"update": {"title", "request", "label", "unlabel", "after", "not-after", "priority"},
+	"file":    {"label", "after"},
+	"split":   {"after"},
+	"suggest": {"label"},
+	"answer":  {"source", "for"},
+	"show":    {"for"},
+	"write":   {"for"},
+	"list":    {"stage", "label", "all", "full"},
+	"update":  {"title", "request", "label", "unlabel", "after", "not-after", "priority"},
 }
 
 // words is a flag that repeats and takes comma-separated lists.
@@ -120,7 +129,7 @@ func ticket(args []string, stdin io.Reader) error {
 	f.all = fl.Bool("all", false, "list: merged and archived tickets too")
 	f.full = fl.Bool("full", false, "list: each ticket's request too")
 	source := fl.String("source", "", `answer: what approved thing the answer follows from, or "you"`)
-	part := fl.String("for", "", "the scoper's sub-ticket to act on, in place of its own ticket")
+	part := fl.String("for", "", "the scoper's sub-ticket or the planner's slice to act on, in place of its own ticket")
 	if err := fl.Parse(args); err != nil {
 		return helpIsNoError(err)
 	}
@@ -129,13 +138,17 @@ func ticket(args []string, stdin io.Reader) error {
 		fl.Usage()
 		return errors.New("name a verb")
 	}
+	// The command it runs has flags of its own.
+	if all[0] == "quiet" {
+		return quietRun(all[1:])
+	}
 	// Flags may come after the verb too.
 	if err := fl.Parse(all[1:]); err != nil {
 		return helpIsNoError(err)
 	}
 	verb, rest := all[0], fl.Args()
 	// And after a title or ID; not after an agent's free text, which may start with a dash.
-	if (verb == "file" || verb == "update") && len(rest) > 0 {
+	if (verb == "file" || verb == "update" || verb == "suggest") && len(rest) > 0 {
 		if err := fl.Parse(rest[1:]); err != nil {
 			return helpIsNoError(err)
 		}
@@ -223,9 +236,9 @@ func fileTicket(root string, args []string, f ticketFlags, stdin io.Reader) erro
 }
 
 type boardTicket struct {
-	ID, Title, Stage, Request, Priority string
-	Labels, After, Blocked              []string
-	Archived, Ready, Asking             bool
+	ID, Title, Stage, Request, Priority, Parent string
+	Labels, After, Blocked                      []string
+	Archived, Ready, Asking, Split, Proposed    bool
 }
 
 func boardTickets(srv store.Server) ([]boardTicket, error) {
@@ -251,12 +264,19 @@ func listTickets(root string, args []string, f ticketFlags) error {
 	if err != nil {
 		return err
 	}
+	proposals := map[string]int{}
+	for _, t := range tickets {
+		if t.Proposed {
+			proposals[t.Parent]++
+		}
+	}
 	tickets = slices.DeleteFunc(tickets, func(t boardTicket) bool {
 		if len(f.stages) > 0 && !slices.Contains(f.stages, t.Stage) {
 			return true
 		}
-		// Merged ones are left out unless asked for by stage.
-		if !*f.all && (t.Archived || t.Stage == "merged" && len(f.stages) == 0) {
+		// Merged ones are left out unless asked for by stage; a proposed part
+		// is still its parent's scope.
+		if !*f.all && (t.Archived || t.Proposed || t.Stage == "merged" && len(f.stages) == 0) {
 			return true
 		}
 		return slices.ContainsFunc(f.labels, func(l string) bool {
@@ -272,7 +292,7 @@ func listTickets(root string, args []string, f ticketFlags) error {
 	}
 	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	for _, t := range tickets {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", t.ID, t.Stage, t.Title, strings.Join(t.Labels, ", "), ticketNotes(t))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", t.ID, t.Stage, t.Title, strings.Join(t.Labels, ", "), ticketNotes(t, proposals[t.ID]))
 		if *f.full && t.Request != "" {
 			tw.Flush()
 			fmt.Println("    " + strings.ReplaceAll(t.Request, "\n", "\n    "))
@@ -282,10 +302,20 @@ func listTickets(root string, args []string, f ticketFlags) error {
 	return tw.Flush()
 }
 
-func ticketNotes(t boardTicket) string {
+func ticketNotes(t boardTicket, proposals int) string {
 	var n []string
 	if t.Priority != "" {
 		n = append(n, t.Priority)
+	}
+	switch {
+	case t.Proposed:
+		n = append(n, "proposed part of "+t.Parent)
+	case t.Split && t.Stage != "merged":
+		n = append(n, "waits for its parts")
+	case proposals == 1:
+		n = append(n, "split into 1 proposed part")
+	case proposals > 1:
+		n = append(n, fmt.Sprintf("split into %d proposed parts", proposals))
 	}
 	// Blocked, not After: a merged one no longer holds it.
 	if len(t.Blocked) > 0 {

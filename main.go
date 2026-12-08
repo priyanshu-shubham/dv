@@ -60,11 +60,20 @@ func main() {
 		fmt.Printf("  restarting dv\n\n")
 		err = restart(again.addr)
 	}
+	if code := exitCode(0); errors.As(err, &code) {
+		os.Exit(int(code))
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "dv:", err)
 		os.Exit(1)
 	}
 }
+
+// exitCode is a command's own exit status, passed on as dv's: it has said
+// what went wrong itself.
+type exitCode int
+
+func (c exitCode) Error() string { return fmt.Sprintf("exit status %d", int(c)) }
 
 // restartEnv carries a restarting dv's address to the one it starts, which
 // takes the same address, since its pages are open on it, and opens no browser.

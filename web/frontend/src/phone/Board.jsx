@@ -5,7 +5,7 @@ import { useCallback, useMemo, useState } from "react";
 import { api } from "../api.js";
 import { cx } from "../util.js";
 import {
-  allLabels, byPriority, canView, cardState, countSlices, createTicket, Doc, firstView, Foot, isQuiet, PriorityMark, LABEL, LabelEditor, Labels, needsYou, NewTicket, NothingNote, PRBadge, StageAge, Related, SendBack, STAGE_VIEW, stageAgent, startEarly, stageAgents, STAGES, StateGlyph, Steps, Suggested, useBoard, useTicket,
+  allLabels, byPriority, hasLabel, canView, cardState, countSlices, createTicket, Doc, firstView, Foot, isQuiet, PriorityMark, LABEL, LabelEditor, LabelFilter, Labels, needsYou, NewTicket, NothingNote, Parts, PRBadge, StageAge, Related, SendBack, STAGE_VIEW, stageAgent, earlyMove, stageAgents, STAGES, StateGlyph, Steps, Suggested, useBoard, useReviewName, useTicket,
 } from "../Board.jsx";
 import { useBack } from "./back.js";
 import { Icon } from "./icons.jsx";
@@ -36,17 +36,18 @@ export default function PhoneBoard({ shown, models, onOpenSession, onOpenFile })
   const move = (id, stage) => {
     const t = byId[id];
     if (ORDER[stage] < ORDER[t.stage] && stage !== "inbox") return setBack({ id, stage });
-    const early = t.stage === "inbox" && stage !== "inbox" && t.blocked?.length > 0;
-    if (early && !confirm(startEarly(t))) return;
-    return act(api.moveTicket(id, stage, "", early));
+    const early = earlyMove(t, stage);
+    if (early && !confirm(early)) return;
+    return act(api.moveTicket(id, stage, "", !!early));
   };
 
   const q = search.trim().toLowerCase();
   const rows = board.tickets
     .filter(
       (t) =>
+        !t.proposed &&
         (archived ? t.archived : !t.archived) &&
-        (!labelFilter.length || labelFilter.some((l) => t.labels?.includes(l))) &&
+        (!labelFilter.length || labelFilter.some((l) => hasLabel(t, l))) &&
         (!q || [t.id, t.title, t.request, ...(t.labels || [])].join("\n").toLowerCase().includes(q)),
     )
     .map((t) => ({ t, s: cardState(t, byId) }));
@@ -87,16 +88,11 @@ export default function PhoneBoard({ shown, models, onOpenSession, onOpenFile })
     <div className="p-board">
       <div className="p-board-filters">
         <input className="board-search" type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search tickets" />
-        <div className="board-chips">
+        <LabelFilter tickets={board.tickets} archived={archived} value={labelFilter} onChange={setLabelFilter}>
           <button className={cx("board-chip", "small", archived && "on")} onClick={() => setArchived((a) => !a)}>
             Archived
           </button>
-          {known.map((l) => (
-            <button key={l} className={cx("board-chip", "small", labelFilter.includes(l) && "on")} onClick={() => setLabelFilter((f) => (f.includes(l) ? f.filter((x) => x !== l) : [...f, l]))}>
-              {l}
-            </button>
-          ))}
-        </div>
+        </LabelFilter>
       </div>
       {(error || loadError) && <div className="board-error p-board-error">{error || loadError}</div>}
       {needs.length > 0 && (
@@ -173,7 +169,7 @@ function TicketScreen({ id, summary, byId, known, drives, models, onBack, onOpen
   // session screen, which a phone has no room to show beside the document.
   const [view, setView] = useState(firstView(t));
   const shown = canView(t, view) ? view : t.stage;
-  const agents = stageAgents(t, shown);
+  const agents = stageAgents(t, shown, useReviewName());
   const role = stageAgent(t, shown);
   return (
     <>
@@ -200,7 +196,8 @@ function TicketScreen({ id, summary, byId, known, drives, models, onBack, onOpen
           <Related t={t} byId={byId} onOpen={onOpenTicket} onWaits={drives && !t.archived ? (after) => act(api.patchTicket(t.id, { after })) : undefined} />
         </div>
         <NothingNote t={t} />
-        <Suggested t={t} drives={drives} act={act} />
+        <Suggested t={t} drives={drives} act={act} known={known} />
+        <Parts t={t} byId={byId} onOpen={onOpenTicket} drives={drives && !t.archived} act={act} />
         {t.askingSession && (
           <div className="p-ticket-agents">
             <button className="p-chip on" onClick={() => onOpenSession(t.askingSession)}>

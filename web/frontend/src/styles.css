@@ -11167,6 +11167,21 @@ html.phone .hub-start-tip {
   font-size: var(--fs-xs);
 }
 
+button.board-label {
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+button.board-label:hover {
+  color: var(--fg);
+}
+
+button.board-label.on {
+  color: var(--fg);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
 .board-label button {
   padding: 0 0 0 2px;
   border: 0;
@@ -11642,6 +11657,10 @@ html.phone .hub-start-tip {
   color: var(--mod);
 }
 
+.board-merge-pick.on {
+  color: var(--accent);
+}
+
 .board-risk {
   flex: none;
   color: var(--fg-3);
@@ -11795,6 +11814,11 @@ a.board-pr:hover {
   border-right-color: var(--add);
   border-radius: 50%;
   animation: board-spin 0.9s linear infinite;
+}
+
+.model-name > .board-spin {
+  margin-right: 6px;
+  vertical-align: -1px;
 }
 
 .board-spin.ci {
@@ -12320,6 +12344,67 @@ a.board-pr:hover {
 
 .board-review-head .btn {
   height: 20px;
+}
+
+.board-ticket .board-parts {
+  flex: none;
+  margin: 0 16px 10px;
+}
+
+.board-box.board-parts .board-box-head {
+  margin-bottom: 2px;
+}
+
+.board-box.board-parts .board-box-head:last-child {
+  margin-bottom: 0;
+}
+
+.board-part {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.board-part-link {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 26px;
+  margin: 0 -6px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  color: var(--fg);
+  text-align: left;
+}
+
+.board-part-link:hover {
+  background: var(--bg-hover);
+}
+
+.board-part-link > :not(.board-part-title) {
+  flex: none;
+  white-space: nowrap;
+}
+
+.board-part-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board-part-link .board-state {
+  max-width: 45%;
+  margin-top: 0;
+}
+
+.board-state.merged {
+  color: var(--merged);
 }
 
 .board-fold {

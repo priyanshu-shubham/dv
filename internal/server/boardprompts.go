@@ -1,7 +1,10 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 
 	"dv/internal/store"
@@ -12,14 +15,15 @@ import (
 // away.
 
 const ticketCLI = "You report to dv's board with the `dv ticket` command, which knows your ticket and role:\n" +
-	"- `dv ticket show [ticket|plan]` prints the ticket, the plan, and any open question or review findings.\n"
+	"- `dv ticket show [ticket|plan]` prints the ticket, the plan, and any open question or review findings.\n" +
+	"- `dv ticket quiet -- <command>` runs a benchmark, profile or other timing you report on an idle machine: every other dv agent waits at its next tool call while it runs. Build and set up first, so it holds them only for the measuring. If the machine doesn't go quiet in 10 minutes it runs nothing (exit status 3): tell the reader rather than measuring without it.\n"
 
 const mockupCLI = "- `dv ticket mockup \"name\"` reads an HTML page from stdin and keeps it with the ticket as that mock-up, replacing one of the same name; the reader sees it in the ticket.\n"
 
 // fileCLI lets any role leave separate work for later: offered for the
 // reader to file or dismiss from the ticket, so the board doesn't fill with
 // every remark set aside, nor wait on an answer a finished turn never gets.
-const fileCLI = "- `dv ticket suggest \"title\"` reads a request from stdin and offers it to the reader as a follow-up of this ticket: separate work that neither waits for the other, which they file to the Inbox or dismiss from the ticket. Keep it small: the title and one to three plain sentences, readable later from a fresh context, saying what's wrong and why it matters, where you saw it, and its cause if you found it. Don't propose a fix or a design, nor use headings: how is for the scoper and planner, who write the ticket from it. When you set aside something real as out of this ticket's scope, suggest it rather than asking.\n" +
+const fileCLI = "- `dv ticket suggest \"title\" [--label L]` reads a request from stdin and offers it to the reader as a follow-up of this ticket: separate work that neither waits for the other, which they file to the Inbox or dismiss from the ticket. It carries this ticket's labels unless you give it its own with --label, which replace them: do when the work belongs to another area. Use only the board's labels, which `dv ticket show` lists; the reader makes new ones. Keep it small: the title and one to three plain sentences, readable later from a fresh context, saying what's wrong and why it matters, where you saw it, and its cause if you found it. Don't propose a fix or a design, nor use headings: how is for the scoper and planner, who write the ticket from it. When you set aside something real as out of this ticket's scope, suggest it rather than asking. First check it isn't already offered: `dv ticket show` ends with the follow-ups this ticket and its family have offered, filed or had dismissed, and `dv ticket list` has the board's open tickets. Don't offer one again, however worded, and leave a dismissed one dismissed.\n" +
 	"- `dv ticket file \"title\"` files one straight to the Inbox, as small, only when the reader asks you to.\n"
 
 // nothingCLI lets an authoring role find the ticket needs no change, which
@@ -113,7 +117,7 @@ If the work is too big for one pull request, propose a split into ordered sub-ti
 		"- `dv ticket title \"...\"` renames the ticket, when its title says something the ticket now doesn't.\n" +
 		mockupCLI +
 		"- `dv ticket split [--after ID] \"title\"` reads a sub-ticket's ticket from stdin and files it; --after names the sub-ticket it waits for. Sub-tickets are this ticket's parts; it is done when they are.\n" +
-		"- `dv ticket show --for <ID>` and `dv ticket write ticket --for <ID>` read and rewrite a part's ticket.\n" +
+		"- `dv ticket show --for <ID>` and `dv ticket write ticket --for <ID>` read and rewrite a part's ticket. `dv ticket show` lists the parts already filed: change one this way rather than filing it again, and ask the reader to remove one no longer wanted.\n" +
 		nothingCLI +
 		fileCLI +
 		"- `dv ticket ready \"one line\"` tells the reader the ticket is ready to approve. Run it once nothing is left to ask, and again after any change they ask for.\n"
@@ -245,6 +249,20 @@ Then add the answer to the plan, where it belongs and marked as added during bui
 `, t.ID, strings.TrimSpace(q))
 }
 
+// sliceQuestionPrompt asks a sliced ticket's planner the question of one of
+// its slices' builders. The ticket is past Plan, so there is no scoper to ask.
+func sliceQuestionPrompt(t store.Ticket, q string) string {
+	return fmt.Sprintf(`The builder of %[1]s, slice %[2]d of your plan built as a ticket of its own, stopped on something the plan doesn't settle:
+<<<
+%[3]s
+>>>
+
+`+"`dv ticket show --for %[1]s`"+` prints the slice as its builder has it, and the slices before it are merged into your branch. If the answer follows from something the reader already approved - the ticket, a decision in the plan, the repository's instructions, or an established convention in the code - answer it yourself and name that source. Otherwise it is the reader's choice: ask them with AskUserQuestion, your recommended option first with the reason for every option, and give "you" as the source.
+
+Then put the answer in the plan where it belongs, marked as added during build. %[4]s Then run `+"`dv ticket answer --for %[1]s --source \"<source>\" \"<the answer>\"`"+`, which hands the slice back to its builder.
+`, t.ID, t.Slice, strings.TrimSpace(q), sliceRevisionRule)
+}
+
 // scopeQuestionPrompt asks the scoper the planner's product question; part
 // is a sub-ticket of the scoper's own, which it writes and answers for with
 // --for.
@@ -294,10 +312,11 @@ func sliceBuildPrompt(t store.Ticket, base string) string {
 
 Build the interface - what users and callers see - exactly as the plan gives it: names, defaults, output and errors. A difference you need is a question, not a choice.
 
-How to build it is yours: the details the plan leaves open, decided the way the code's conventions point. Ask only when this slice can't be built as written, or when a choice would change what users see or the architecture the plan lays out: ask the reader with AskUserQuestion and stop until they answer. Don't build on an assumption you could check.
+How to build it is yours: the details the plan leaves open, decided the way the code's conventions point. Ask only when this slice can't be built as written, or when a choice would change what users see or the architecture the plan lays out: run ` + "`dv ticket ask \"<what you found, and why the plan doesn't settle it>\"`" + `, which goes to ` + t.Parent + `'s planner, and stop until its answer arrives. An earlier slice built differently from what the plan says, as the reader can decide, is such a case: the code is right, so ask before building on the plan's version. Don't build on an assumption you could check.
 
 ` + ticketCLI +
 		"- `dv ticket status \"a few words\"` sets what the board shows you doing.\n" +
+		"- `dv ticket ask \"...\"` sends a question to " + t.Parent + "'s planner, as above.\n" +
 		nothingCLI +
 		fileCLI +
 		"- `dv ticket ready \"one line on what you built\"` hands the slice to review once it is complete, committed and its tests pass. While the reader has it in their review, run it again after any change you make for them: a reviewer checks the new commits before it goes back to them.\n"
@@ -321,23 +340,78 @@ func integrationPrompt(t store.Ticket, slices int, base string) string {
 // are written, for someone reading the change, not as the ticket or the plan.
 const prRule = "Before handing the work over, write the pull request's title and description with `dv ticket pr`. Write them the way this repository's pull requests are written: read a few recent merged ones (`gh pr list --state merged --limit 5 --json title,body`) and match their shape, headings, length and voice. Describe what the change does and why, for someone reading the pull request without the ticket or the plan - not how you went about it. If the repository has none to follow, a short paragraph and a list of what changed will do. No attribution lines. In the description: " + readable + "If later fixes change what it says, write it again.\n\n"
 
-var reviewTemplates = map[string]string{
-	"correctness": "Correctness: check the code this branch adds for bugs and behavioural problems - wrong results, missed edge cases, races, error handling, failure and cancellation paths, and anything the ticket's acceptance criteria or the plan's decisions say that the code doesn't do, or that differs from the interface the ticket or plan gives - names, flags, defaults, output, errors.",
-	"quality":     "Code quality: check that the code follows the repository's instructions (CLAUDE.md, AGENTS.md) and the components and shapes the plan gives - naming, layering, simplicity, duplication, needless abstraction, comments that restate the code.",
-	"tests":       "Test value: critique whether each test adds value - that it would fail if the behaviour broke, tests behaviour rather than wording or internals, and that the acceptance criteria are covered.",
-	// Added for a ticket of high risk.
-	"risk": "What can't be undone once shipped: migrations and stored data (safe on existing rows and at real sizes, reversible, correct while old and new code run side by side), public interfaces and wire formats (compatible with the callers and clients already out there), security and secrets (who may do what, injection, leaks into logs or errors), and behaviour existing users rely on that changes without saying so.",
+// reviewKind is a review a round can run: Default ones run on a ticket that
+// hasn't picked its own, and text is what its reviewer is told to review for.
+type reviewKind struct {
+	Key     string `json:"key"`
+	Name    string `json:"name"`
+	Default bool   `json:"default"`
+	text    string
 }
 
-// riskFocus is the reviewer a ticket of high risk adds to every round.
+// builtinReviews are offered in every repository, ahead of its own.
+var builtinReviews = []reviewKind{
+	{Key: "correctness", Name: "Correctness", Default: true, text: "Correctness: check the code this branch adds for bugs and behavioural problems - wrong results, missed edge cases - not only those the ticket and plan name: a failure part way through, a retry or a repeat, two things at once, empty or very large input, a restart in the middle, existing data meeting the new code - races, error handling, failure and cancellation paths, and anything the ticket's acceptance criteria or the plan's decisions say that the code doesn't do, or that differs from the interface the ticket or plan gives - names, flags, defaults, output, errors."},
+	{Key: "quality", Name: "Code quality", Default: true, text: "Code quality: check that the code follows the repository's instructions (CLAUDE.md, AGENTS.md) and the components and shapes the plan gives - naming, layering, simplicity, duplication, needless abstraction, comments that restate the code."},
+	{Key: testsFocus, Name: "Test value", Default: true, text: "Test value: critique whether each test adds value - that it would fail if the behaviour broke, tests behaviour rather than wording or internals, and that the acceptance criteria are covered."},
+}
+
+// riskReview is the reviewer a ticket of high risk adds to every round.
+var riskReview = reviewKind{Key: "risk", Name: "Risk", text: "What can't be undone once shipped: migrations and stored data (safe on existing rows and at real sizes, reversible, correct while old and new code run side by side), public interfaces and wire formats (compatible with the callers and clients already out there), security and secrets (who may do what, injection, leaks into logs or errors), and behaviour existing users rely on that changes without saying so."}
+
 const riskFocus = "risk"
 
-// ReviewTemplates are the reviews a round can run, in the order offered.
-var ReviewTemplates = []string{"correctness", "quality", "tests"}
+// reviewsPref is the repository's own reviews, set in Settings: a list of
+// { key, name, prompt, on }.
+const reviewsPref = "board:reviews"
+
+// reviewModelsPref fixes a review's model, built-in or the repository's own,
+// whatever the ticket's reviewers run on: { key: { model, effort } }.
+const reviewModelsPref = "board:reviewModels"
+
+type fixedModel struct{ Model, Effort string }
+
+func (s *Server) reviewModels() map[string]fixedModel {
+	var m map[string]fixedModel
+	json.Unmarshal(s.prefs.All()[reviewModelsPref], &m)
+	return m
+}
+
+// A key names its reviewer's role, reviewer:<key>, and a finding's author.
+var reviewKey = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
+
+// reviewKinds are the reviews a round can run here, in the order offered.
+func (s *Server) reviewKinds() []reviewKind {
+	kinds := slices.Clone(builtinReviews)
+	var own []struct {
+		Key, Name, Prompt string
+		On                bool
+	}
+	json.Unmarshal(s.prefs.All()[reviewsPref], &own)
+	for _, c := range own {
+		name, prompt := strings.TrimSpace(c.Name), strings.TrimSpace(c.Prompt)
+		taken := c.Key == riskFocus || c.Key == "main" || slices.ContainsFunc(kinds, func(k reviewKind) bool { return k.Key == c.Key })
+		if !reviewKey.MatchString(c.Key) || taken || name == "" || prompt == "" {
+			continue
+		}
+		kinds = append(kinds, reviewKind{Key: c.Key, Name: name, Default: c.On, text: name + ": " + prompt})
+	}
+	return kinds
+}
+
+// A reviewer that reads the plan first checks the code against it and stops
+// there: its claims go unchecked and its edge-case list becomes the only one.
+const reviewOrder = "Start from what the change must do, not how it was planned: `dv ticket show ticket` prints the approved ticket. Read the diff against it, and note where you expect it to go wrong, before `dv ticket show`, which adds the plan, the mock-ups and the questions answered along the way. Hold the code to the plan's interface and architecture, which the reader approved, and use its decisions to tell a deliberate choice from a slip. Its reasoning is the builder's guide, not evidence: check any claim in it the code relies on, such as that something can't happen or is handled elsewhere. "
+
+// The test reviewer judges tests by behaviour, so it never sees the plan:
+// showTicket leaves it out for this focus.
+const testsFocus = "tests"
+
+const blindOrder = "Judge the tests by what the change must do: `dv ticket show` prints the approved ticket, with its acceptance criteria. The plan is left out for you on purpose, so the tests are judged by the behaviour they protect rather than the design they were written to. "
 
 // reviewPrompt is one reviewer's of a round, on focus; others review the same
 // branch at the same time, each on its own.
-func reviewPrompt(t store.Ticket, base, focus string, others []string, lead bool) string {
+func reviewPrompt(t store.Ticket, base string, focus reviewKind, others []string, lead bool) string {
 	var also string
 	if len(others) > 0 {
 		also = fmt.Sprintf("Other reviewers go over the same branch at the same time, each on one focus: %s. Keep to yours, so each problem is reported once. ", strings.Join(others, ", "))
@@ -350,13 +424,21 @@ func reviewPrompt(t store.Ticket, base, focus string, others []string, lead bool
 	if t.Sliced {
 		also += "This branch is the whole of a change built slice by slice, each slice reviewed on its own already. Look above all at what only shows once they are together: an edge case that falls between two slices - a failure part way through, a retry, two things at once, a restart in the middle, existing data meeting the new code - and whether the whole is ready for production by the standard this codebase's own finished features meet: migrations safe on real data, config and defaults, logs and errors someone can act on, permissions, help and docs where the project keeps them, compatibility with existing data and callers. "
 	}
+	blind := focus.Key == testsFocus
 	// Its plan is the whole plan, for context: what later slices build isn't missing here.
 	if t.Slice > 0 {
-		also += fmt.Sprintf("This branch is slice %[1]d of %[2]s, built as a ticket of its own: review it against its slice, which `dv ticket show` prints as its ticket. The plan it shows is %[2]s's whole plan, for context; what its later slices build is not missing here. ", t.Slice, t.Parent)
+		also += fmt.Sprintf("This branch is slice %[1]d of %[2]s, built as a ticket of its own: review it against its slice, which `dv ticket show` prints as its ticket. ", t.Slice, t.Parent)
+		if !blind {
+			also += fmt.Sprintf("The plan it shows is %s's whole plan, for context; what its later slices build is not missing here. ", t.Parent)
+		}
 	}
-	return ticketHead(t, focus+" reviewer") +
-		fmt.Sprintf("Review the changes on branch %s since %s (`git diff %s...HEAD`), in this worktree. Run `dv ticket show` first for the approved ticket and plan. %sReview for:\n- %s\n\n", t.Branch, base, base, also, reviewTemplates[focus]) +
-		`Report each finding on its own, concretely: where, what goes wrong, and why it matters, so the builder can judge and fix it without you. Where the problem is the plan rather than the code - the code does what the plan says, and that is what's wrong - say so in the finding. Leave out style preferences the repository's instructions don't ask for. A real problem this branch didn't cause and the ticket doesn't cover is not a finding: suggest it as a follow-up. Don't change any code.
+	order, planWrong := reviewOrder, "Where the problem is the plan rather than the code - the code does what the plan says, and that is what's wrong - say so in the finding. "
+	if blind {
+		order, planWrong = blindOrder, ""
+	}
+	return ticketHead(t, strings.ToLower(focus.Name)+" reviewer") +
+		fmt.Sprintf("Review the changes on branch %s since %s (`git diff %s...HEAD`), in this worktree. %s%sReview for:\n- %s\n\n", t.Branch, base, base, order, also, focus.text) +
+		`Report each finding on its own, concretely: where, what goes wrong, and why it matters, so the builder can judge and fix it without you. ` + planWrong + `Leave out style preferences the repository's instructions don't ask for. A real problem this branch didn't cause and the ticket doesn't cover is not a finding: suggest it as a follow-up. Don't change any code.
 
 ` + briefFinding + "\n" + ticketCLI +
 		"- `dv ticket finding \"...\"` records one finding.\n" +
@@ -364,16 +446,11 @@ func reviewPrompt(t store.Ticket, base, focus string, others []string, lead bool
 		fileCLI
 }
 
-// fixPrompt is the builder's, with the reviewers' findings; slice is a slice
-// ticket's, which has no planner to ask.
-func fixPrompt(round store.Round, slice bool) string {
+// fixPrompt is the builder's, with the reviewers' findings.
+func fixPrompt(round store.Round) string {
 	var b strings.Builder
 	b.WriteString("The reviewers' findings are below. Judge each one yourself: fix it if it's right, or reject it with your reason if it isn't. Commit the fixes.\n\n")
-	ask := "ask the planner with `dv ticket ask \"<the finding, and why the plan is the problem>\"` and stop until its answer arrives"
-	if slice {
-		ask = "ask the reader with AskUserQuestion and stop until they answer"
-	}
-	b.WriteString("A finding may show that the plan itself is wrong: the code does what the plan says, and that is the problem, so fixing it means building against the plan. Don't settle that yourself: " + ask + ". Then fix or reject the finding as the answer says.\n\n")
+	b.WriteString("A finding may show that the plan itself is wrong: the code does what the plan says, and that is the problem, so fixing it means building against the plan. Don't settle that yourself: ask the planner with `dv ticket ask \"<the finding, and why the plan is the problem>\"` and stop until its answer arrives. Then fix or reject the finding as the answer says.\n\n")
 	for _, f := range round.Findings {
 		if f.Verdict != "" && f.Recheck != "fails" {
 			continue
@@ -416,7 +493,7 @@ Leave out the fields a step has no use for. Paths are from the repository's root
 // conflictPrompt is the builder's, as the approved branch was about to merge
 // and the trunk turned out to have moved on into the same lines.
 func conflictPrompt(trunk string) string {
-	return fmt.Sprintf(`The reader approved this branch, but %[1]s moved on since it was cut and the two conflict, so it can't merge. Bring %[1]s in: `+"`git merge %[1]s`"+` (a merge, not a rebase, so the open pull request needs no force-push). Resolve each conflict keeping what both sides meant - %[1]s's change and this ticket's - and change nothing beyond the conflicts. Run the tests, commit the merge, then `+"`dv ticket ready`"+`. A reviewer checks the resolutions and what %[1]s brought in, then the reader approves again.
+	return fmt.Sprintf(`The reader approved this branch, but %[1]s moved on since it was cut and the two conflict, so it can't merge. Bring %[1]s in: `+"`git merge %[1]s`"+` (a merge, not a rebase, so the open pull request needs no force-push). Resolve each conflict keeping what both sides meant - %[1]s's change and this ticket's - and change nothing beyond the conflicts. Run the tests, commit the merge, then `+"`dv ticket ready`"+`. A reviewer checks the resolutions and what %[1]s brought in; if it finds nothing, the branch merges on the reader's approval.
 `, trunk)
 }
 
@@ -449,9 +526,47 @@ func catchUpPrompt(t store.Ticket, trunk string) string {
 		b.WriteString("- The conflict resolutions, which the builder made: `git show --remerge-diff` on the merge commit shows them. Each must keep what both sides meant, and nothing beyond the conflicts may have changed.\n")
 	}
 	fmt.Fprintf(&b, "- What landed on %[1]s since (`git log --oneline %[2]s..%[1]s`, `git diff %[2]s %[1]s`) against what this branch changes (`git diff %[2]s HEAD^1`): clashes that merge cleanly but break together. A migration, ID or version number both took; something %[1]s renamed, removed or changed the behaviour of that this branch uses or assumes; config keys, schemas, formats or messages both touched. Run the tests.\n\n", trunk, c.Since)
-	b.WriteString(`Report each clash with ` + "`dv ticket finding`" + `, concretely, for the builder to fix; ` + "`dv ticket ready`" + ` once done. Don't review the branch's own changes again, and don't change any code.
+	b.WriteString(`Report each clash with ` + "`dv ticket finding`" + `, concretely, for the builder to fix; ` + "`dv ticket ready`" + ` once done. Don't review the branch's own changes again, and don't change any code. If what came in changes so much under the branch that its own changes need reviewing again - a rework of code it is built on, say - run ` + "`dv ticket escalate \"why\"`" + ` and stop: a full round, a reviewer per focus, takes over, with any findings you have recorded.
 
-` + briefFinding + "\n" + ticketCLI + "- `dv ticket finding \"...\"` records one finding.\n- `dv ticket ready` ends the check.\n")
+` + briefFinding + "\n" + ticketCLI + "- `dv ticket finding \"...\"` records one finding.\n- `dv ticket escalate \"why\"` hands the check to a full review of the branch.\n- `dv ticket ready` ends the check.\n")
+	return b.String()
+}
+
+// newWorkPrompt is the reviewer's of a round that reads only what changed
+// since the branch last settled clean, until it judges the whole needs
+// reading again. base is what the branch is cut from: its commits aren't the
+// branch's own, merged in or not.
+func newWorkPrompt(t store.Ticket, base, since string) string {
+	var b strings.Builder
+	b.WriteString(ticketHead(t, "reviewer"))
+	why := "the builder has committed to it since"
+	if t.FixingCI {
+		why = "then CI failed on its pull request, and the builder has committed a fix"
+	}
+	fmt.Fprintf(&b, "This branch was reviewed in full and settled clean at %[1]s; %[2]s. Review only what changed after %[1]s, in this worktree. Run `dv ticket show` first for the ticket and plan.\n\n", since[:12], why)
+	fmt.Fprintf(&b, "- The branch's own commits since: `git log -p --no-merges %[1]s..HEAD --not %[2]s`. Is each change right, and does it break or undo what was there - code that relies on what it changed, or a fix to one of the earlier findings below?\n", since[:12], base)
+	fmt.Fprintf(&b, "- Any merge of %[2]s among them (`git log --merges --oneline %[1]s..HEAD --not %[2]s`): its conflict resolutions, with `git show --remerge-diff` on each. Each must keep what both sides meant, and change nothing beyond the conflicts.\n\n", since[:12], base)
+	b.WriteString("Read the code around a change as far as you need to judge it. If what changed needs the whole branch reviewed again - it reworks the design rather than patching it, reaches code the earlier review never read, or changes behaviour much of the branch relies on - run `dv ticket escalate \"why\"` and stop: a full round, a reviewer per focus, takes over, with any findings you have recorded. Decide that as soon as you can see it.\n\n")
+	var earlier []string
+	for i, r := range t.Rounds[:len(t.Rounds)-1] {
+		for _, f := range r.Findings {
+			line := fmt.Sprintf("- Round %d, %s: %s", i+1, f.ID, f.Text)
+			if f.Verdict != "" {
+				line += fmt.Sprintf("\n  %s: %s", f.Verdict, f.Reason)
+			}
+			earlier = append(earlier, line)
+		}
+	}
+	if len(earlier) > 0 {
+		b.WriteString("The earlier reviews' findings, with the builder's answers:\n" + strings.Join(earlier, "\n") + "\n\n")
+	}
+	b.WriteString(`Report each finding on its own, concretely: where, what goes wrong, and why it matters, so the builder can judge and fix it without you. A real problem the new commits didn't cause is not a finding: suggest it as a follow-up. Don't change any code. Once the round is settled, the reader may ask you for a walkthrough of the whole branch; you'll be asked then.
+
+` + briefFinding + "\n" + ticketCLI +
+		"- `dv ticket finding \"...\"` records one finding.\n" +
+		"- `dv ticket escalate \"why\"` hands the round to a full review of the branch.\n" +
+		"- `dv ticket ready` ends your review once every finding is recorded.\n" +
+		fileCLI)
 	return b.String()
 }
 

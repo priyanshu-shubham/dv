@@ -1,11 +1,14 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"dv/internal/gitx"
 	"dv/internal/store"
@@ -74,6 +77,14 @@ func (s *Server) handleSlicePlan(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, errNotDriver)
 		return
 	}
+	var req struct {
+		Anyway bool `json:"anyway"`
+	}
+	json.NewDecoder(r.Body).Decode(&req)
+	if err := s.checkWaits(r.PathValue("id"), "build", req.Anyway); err != nil {
+		writeErr(w, http.StatusConflict, err)
+		return
+	}
 	s.boardMu.Lock()
 	defer s.boardMu.Unlock()
 	t, err := s.sliceUp(r.PathValue("id"))
@@ -130,6 +141,111 @@ func (s *Server) sliceUp(id string) (store.Ticket, error) {
 		prev = c.ID
 	}
 	return t, nil
+}
+
+// sliceRevisionRule is how a planner revises a plan whose slices are
+// tickets already.
+const sliceRevisionRule = "Its slices are tickets already: keep each one's number and order, and change what it says. Mark what you change as revised during build, in every slice it affects, later ones included. `dv ticket write plan` saves it, carries it into each slice not yet merged and tells a builder at work on one that its slice changed."
+
+// slicesOf is t's slice tickets, in their order.
+func (s *Server) slicesOf(t store.Ticket) []store.Ticket {
+	var out []store.Ticket
+	for _, c := range s.board.List() {
+		if c.Parent == t.ID && c.Slice > 0 && !c.Archived {
+			out = append(out, c)
+		}
+	}
+	slices.SortFunc(out, func(a, b store.Ticket) int { return a.Slice - b.Slice })
+	return out
+}
+
+// reviseSlices saves t's revised plan and carries it into its slices not yet
+// merged: the whole plan as each one's plan, its own section as its ticket.
+// A merged slice keeps the plan it was built to.
+func (s *Server) reviseSlices(t store.Ticket, plan string) (string, error) {
+	kids := s.slicesOf(t)
+	sections := map[int]planSlice{}
+	for _, sl := range parseSlices(plan) {
+		sections[sl.N] = sl
+	}
+	same := len(sections) == len(kids)
+	for _, k := range kids {
+		_, has := sections[k.Slice]
+		same = same && has
+	}
+	if !same {
+		return "", store.TicketError(fmt.Sprintf("keep the plan's %d slices, numbered as they are: each is a ticket already. Change what they say; a slice to add or drop is the reader's call", len(kids)))
+	}
+	if err := s.board.SaveDoc(t.ID, "plan", plan); err != nil {
+		return "", err
+	}
+	var carried, changed, told []string
+	for _, k := range kids {
+		if k.Stage == "merged" {
+			continue
+		}
+		sec := sections[k.Slice]
+		if old, _ := s.board.Doc(k.ID, "plan"); old != plan {
+			if err := s.board.SaveDoc(k.ID, "plan", plan); err != nil {
+				return "", err
+			}
+		}
+		carried = append(carried, k.ID)
+		if old, _ := s.board.Doc(k.ID, "ticket"); old == sec.Body {
+			continue
+		}
+		if err := s.board.SaveDoc(k.ID, "ticket", sec.Body); err != nil {
+			return "", err
+		}
+		if _, err := s.board.Update(k.ID, func(x *store.Ticket) error { x.Title = sec.Title; return nil }); err != nil {
+			return "", err
+		}
+		changed = append(changed, k.ID)
+		// One with an open question hears of it with the answer.
+		if k.Stage == "build" && k.Sessions[roleBuilder] != "" && k.Question == nil {
+			if err := s.tell(k, roleBuilder, t.ID+"'s planner revised the plan, your slice included. `dv ticket show` prints it as it is now: build to that, and say in your commits where you change course for it."); err == nil {
+				told = append(told, k.ID)
+			}
+		}
+	}
+	s.board.Update(t.ID, func(x *store.Ticket) error {
+		x.Status = fmt.Sprintf("Built in %d slices, a ticket each", len(kids))
+		return nil
+	})
+	out := "Saved the plan."
+	if len(carried) > 0 {
+		out += " Carried into " + strings.Join(carried, ", ") + "."
+	}
+	if len(changed) > 0 {
+		out += " The slice itself changed in " + strings.Join(changed, ", ") + "."
+	}
+	if len(told) > 0 {
+		out += " Told the builder of " + strings.Join(told, ", ") + "."
+	}
+	return out, nil
+}
+
+// askParentPlanner sends a slice builder's question to the planner of the
+// plan the slice comes from. The slice waits in Build.
+func (s *Server) askParentPlanner(t store.Ticket, q string) (string, error) {
+	p, ok := s.sliceParent(t)
+	switch {
+	case q == "":
+		return "", store.TicketError("say what the plan doesn't settle")
+	case !ok || p.Sessions[rolePlanner] == "":
+		return "", store.TicketError("this slice's plan has no planner to ask: ask the reader with AskUserQuestion")
+	case t.Question != nil:
+		return "", store.TicketError("your last question to the planner is still open")
+	}
+	t, err := s.board.Update(t.ID, func(x *store.Ticket) error {
+		x.Question = &store.Question{Text: q, At: time.Now().UTC().Truncate(time.Second)}
+		x.Ready, x.Status = false, "With "+p.ID+"'s planner"
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return "Sent to " + p.ID + "'s planner. Stop here; its answer comes as your next message.", s.tell(p, rolePlanner, sliceQuestionPrompt(t, q))
 }
 
 // mergeSlice is the reader approving a slice: merged into its parent's

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"path/filepath"
 	"strings"
@@ -49,15 +50,16 @@ type sink struct{ bytes.Buffer }
 func (*sink) Close() error { return nil }
 
 func TestAutoAskEditsLeavesUnaskedEditsToAutoMode(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	root := filepath.FromSlash("/work/repo")
 	out := &sink{}
-	p := &proc{mode: AutoAskEdits, stdin: out}
+	p := &proc{mode: AutoAskEdits, stdin: out, asks: map[string]context.CancelFunc{}}
 	p.unasked = func(path string) bool { return unasked([]string{"docs/"}, root, path) }
 	answer := func(file string) string {
 		t.Helper()
 		out.Reset()
 		in, _ := json.Marshal(map[string]any{
-			"subtype": "hook_callback", "callback_id": "edit",
+			"subtype": "hook_callback", "callback_id": "pre",
 			"input": map[string]any{"hook_event_name": "PreToolUse", "tool_name": "Write", "tool_input": map[string]string{"file_path": filepath.Join(root, file)}},
 		})
 		p.control("r1", in)

@@ -124,6 +124,13 @@ func Behind(dir, trunk string) (bool, string, error) {
 	return since != strings.TrimSpace(string(tip)), since, nil
 }
 
+// Contains reports whether commit is in the history of the branch checked out
+// in dir.
+func Contains(dir, commit string) bool {
+	_, err := gitIn(dir, time.Minute, "merge-base", "--is-ancestor", commit, "HEAD")
+	return err == nil
+}
+
 // MergeIn merges trunk into the branch checked out in dir. A merge with
 // conflicts is undone, and reports false: someone has to resolve them.
 func MergeIn(dir, trunk string) (bool, error) {

@@ -3,6 +3,7 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -67,6 +68,31 @@ func TestTheBoardStampsAStagesStart(t *testing.T) {
 	planned, _ := b.Get(tk.ID)
 	if time.Since(planned.StageAt) > time.Minute || time.Since(planned.StartedAt) < 59*time.Minute {
 		t.Fatalf("into Plan: %v, began %v", planned.StageAt, planned.StartedAt)
+	}
+}
+
+func TestLabelsTakeTheBoardsSpelling(t *testing.T) {
+	b, _ := OpenBoard(t.TempDir(), "", "r")
+	first, _ := b.Add(Ticket{Title: "One", Labels: []string{"UI"}})
+	two, _ := b.Add(Ticket{Title: "Two", Labels: []string{"ui", " New  one "}})
+	if !slices.Equal(two.Labels, []string{"UI", "New one"}) {
+		t.Fatalf("filed with %q", two.Labels)
+	}
+	two, _ = b.Update(two.ID, func(x *Ticket) error {
+		x.Labels = append(x.Labels, "uI")
+		x.Suggestions = []Suggestion{{ID: "S1", Title: "s", Labels: []string{"new ONE"}}}
+		return nil
+	})
+	if !slices.Equal(two.Labels, []string{"UI", "New one"}) || !slices.Equal(two.Suggestions[0].Labels, []string{"New one"}) {
+		t.Fatalf("updated to %q, suggestion %q", two.Labels, two.Suggestions[0].Labels)
+	}
+	// Alone in having a label, a ticket can respell it.
+	got, _ := b.Update(two.ID, func(x *Ticket) error { x.Labels = []string{"ui", "NEW ONE"}; return nil })
+	if !slices.Equal(got.Labels, []string{"UI", "NEW ONE"}) {
+		t.Fatalf("respelled to %q", got.Labels)
+	}
+	if one, _ := b.Get(first.ID); !slices.Equal(one.Labels, []string{"UI"}) {
+		t.Fatalf("the first ticket's labels became %q", one.Labels)
 	}
 }
 

@@ -128,6 +128,74 @@ func TestAPlanBuiltSliceBySlice(t *testing.T) {
 	}
 }
 
+// TestASliceAsksItsPlansPlanner: a slice's builder asks the planner of the
+// plan it comes from, whose revised plan reaches the slices not yet merged,
+// keeping their numbers, and whose answer goes back to that builder.
+func TestASliceAsksItsPlansPlanner(t *testing.T) {
+	s := boardServer(t)
+	plan := func(two, three string) string {
+		return "## Slices\n### 1. Deploy\nTables.\n\n### 2. Restart\n" + two + "\n\n### 3. " + three + "\nTen.\n"
+	}
+	parent, _ := s.board.Add(store.Ticket{Title: "Services"})
+	parent, _ = s.board.Update(parent.ID, func(x *store.Ticket) error {
+		x.Stage, x.Sliced, x.Sessions = "build", true, map[string]string{rolePlanner: plannerID}
+		return nil
+	})
+	s.board.SaveDoc(parent.ID, "plan", plan("On the loop.", "Roll back"))
+	var kids []store.Ticket
+	for n, stage := range []string{"merged", "build", "build"} {
+		k, _ := s.board.Add(store.Ticket{Title: "slice", Parent: parent.ID, Slice: n + 1, Stage: stage})
+		sec := parseSlices(plan("On the loop.", "Roll back"))[n]
+		s.board.SaveDoc(k.ID, "ticket", sec.Body)
+		s.board.SaveDoc(k.ID, "plan", plan("On the loop.", "Roll back"))
+		kids = append(kids, k)
+	}
+	s.board.Update(kids[1].ID, func(x *store.Ticket) error { x.Sessions = map[string]string{roleBuilder: builderID}; return nil })
+
+	say(t, s, kids[1].ID, roleBuilder, "ask", "There is no loop any more")
+	if k, _ := s.board.Get(kids[1].ID); k.Question == nil || k.Stage != "build" || !strings.Contains(k.Status, parent.ID) {
+		t.Fatalf("the slice's question: %+v", k)
+	}
+
+	if _, err := s.report(parent.ID, agentReport{Role: rolePlanner, Verb: "write", Args: []string{"plan"}, Body: "## Slices\n### 1. Deploy\nTables.\n\n### 2. Restart\nOn reports.\n"}); err == nil {
+		t.Fatal("a plan dropping a slice that is a ticket was saved")
+	}
+	revised := plan("On reports.", "Roll back to any")
+	if _, err := s.report(parent.ID, agentReport{Role: rolePlanner, Verb: "write", Args: []string{"plan"}, Body: revised}); err != nil {
+		t.Fatal(err)
+	}
+	if doc, _ := s.board.Doc(kids[0].ID, "plan"); doc == revised {
+		t.Error("a merged slice's plan changed")
+	}
+	if doc, _ := s.board.Doc(kids[1].ID, "ticket"); !strings.Contains(doc, "On reports.") {
+		t.Errorf("the asking slice's ticket: %q", doc)
+	}
+	if doc, _ := s.board.Doc(kids[2].ID, "plan"); doc != revised {
+		t.Error("a slice still to build kept the old plan")
+	}
+	if k, _ := s.board.Get(kids[2].ID); k.Title != "Roll back to any" {
+		t.Errorf("a renamed slice: %q", k.Title)
+	}
+
+	if _, err := s.report(kids[2].ID, agentReport{Role: rolePlanner, Verb: "answer", Args: []string{"x"}, Flag: "you", By: "CAS-999"}); err == nil {
+		t.Error("a planner answered for another plan's slice")
+	}
+	if _, err := s.report(kids[1].ID, agentReport{Role: rolePlanner, Verb: "answer", Args: []string{"Decide on reports"}, Flag: "you", By: parent.ID}); err != nil && !strings.Contains(err.Error(), "session") {
+		t.Fatal(err)
+	}
+	if k, _ := s.board.Get(kids[1].ID); k.Question != nil || len(k.Answered) != 1 || k.Stage != "build" || k.Status != "" {
+		t.Fatalf("the answered slice: %+v", k)
+	}
+
+	if !docOpen(parent, "plan") || docOpen(parent, "ticket") {
+		t.Error("the reader can't comment on a sliced plan while its slices build")
+	}
+	parent.Sessions[roleBuilder] = builderID
+	if docOpen(parent, "plan") {
+		t.Error("the plan takes comments once the slices are being brought together")
+	}
+}
+
 // TestARoundsReviewersWorkSideBySide: each focus has its own reviewer; the
 // round moves on only once all are done, each rechecks only its own findings,
 // and the lead writes the guide.
@@ -146,6 +214,17 @@ func TestARoundsReviewersWorkSideBySide(t *testing.T) {
 	phase := func() string { got, _ := s.board.Get(tk.ID); return lastRound(got).Phase }
 
 	say(t, s, tk.ID, "reviewer:quality", "finding", "duplicated parsing")
+	s.board.SaveDoc(tk.ID, "plan", "Parse once, in the loader.")
+	show := func(role string, args ...string) string {
+		out, _ := s.showTicket(tk.ID, role, args)
+		return out
+	}
+	if strings.Contains(show(roleReviewer), "duplicated parsing") || !strings.Contains(show("reviewer:quality"), "duplicated parsing") {
+		t.Fatal("mid-round, a reviewer sees another's findings, or not its own")
+	}
+	if strings.Contains(show("reviewer:tests"), "Parse once") || strings.Contains(show("reviewer:tests", "plan"), "Parse once") || !strings.Contains(show(roleReviewer), "Parse once") {
+		t.Fatal("the plan should be hidden from the test reviewer alone")
+	}
 	say(t, s, tk.ID, roleReviewer, "ready")
 	say(t, s, tk.ID, "reviewer:tests", "ready")
 	if phase() != "review" {
@@ -224,8 +303,69 @@ func TestAFixFailingTwiceIsTheReaders(t *testing.T) {
 			t.Fatalf("two failed rechecks of one finding: %+v", got)
 		}
 	}
-	if !strings.Contains(fixPrompt(store.Round{}, false), "dv ticket ask") || !strings.Contains(fixPrompt(store.Round{}, true), "AskUserQuestion") {
+	if !strings.Contains(fixPrompt(store.Round{}), "dv ticket ask") {
 		t.Error("the builder isn't told to ask about a finding that is the plan's")
+	}
+}
+
+// TestRepositoryReviewsJoinTheBuiltInOnes: a review added in Settings is
+// offered and, on by default, runs on a ticket that picked none; one deleted
+// since a ticket picked it is dropped from that ticket's next round.
+func TestRepositoryReviewsJoinTheBuiltInOnes(t *testing.T) {
+	s := boardServer(t)
+	s.prefs.Set(reviewsPref, json.RawMessage(`[
+		{"key":"a11y","name":"Accessibility","prompt":"labels, focus order, contrast","on":true},
+		{"key":"perf","name":"Performance","prompt":"hot paths","on":false},
+		{"key":"quality","name":"Shadows a built-in","prompt":"x","on":true},
+		{"key":"Bad Key","name":"Bad","prompt":"x","on":true}
+	]`), nil)
+	var keys []string
+	for _, k := range s.reviewKinds() {
+		keys = append(keys, k.Key)
+	}
+	if want := []string{"correctness", "quality", "tests", "a11y", "perf"}; !slices.Equal(keys, want) {
+		t.Fatalf("offered %v, want %v", keys, want)
+	}
+	tk, _ := s.board.Add(store.Ticket{Title: "Forms"})
+	tk, _ = s.board.Update(tk.ID, func(x *store.Ticket) error {
+		x.Stage, x.Worktree, x.Branch = "build", t.TempDir(), "forms"
+		return nil
+	})
+	focuses := func() []string {
+		t.Helper()
+		got, _ := s.board.Get(tk.ID)
+		var f []string
+		for _, v := range lastRound(got).Reviews {
+			f = append(f, v.Focus)
+		}
+		return f
+	}
+	tk, _ = s.startRound(tk, "", store.Round{})
+	if got := focuses(); !slices.Equal(got, []string{"correctness", "quality", "tests", "a11y"}) {
+		t.Fatalf("a ticket that picked none ran %v", got)
+	}
+	tk, _ = s.board.Update(tk.ID, func(x *store.Ticket) error { x.Templates = []string{"perf", "gone"}; return nil })
+	tk, _ = s.startRound(tk, "", store.Round{})
+	if got := focuses(); !slices.Equal(got, []string{"perf"}) {
+		t.Fatalf("a ticket that picked perf and a deleted review ran %v", got)
+	}
+	if p := reviewPrompt(tk, "main", s.reviewKinds()[3], nil, true); !strings.Contains(p, "Accessibility: labels, focus order, contrast") {
+		t.Fatalf("the reviewer isn't told its review: %s", p)
+	}
+
+	// A review on a model of its own; the lead, who writes the walkthrough,
+	// is one on the round's.
+	s.prefs.Set(reviewModelsPref, json.RawMessage(`{"correctness":{"model":"haiku","effort":"low"}}`), nil)
+	tk, _ = s.board.Update(tk.ID, func(x *store.Ticket) error { x.Templates = nil; return nil })
+	tk, _ = s.startRound(tk, "", store.Round{})
+	got, _ := s.board.Get(tk.ID)
+	rs := lastRound(got).Reviews
+	if rs[0].Focus != "quality" || rs[0].Fixed {
+		t.Fatalf("the lead is %+v", rs[0])
+	}
+	i := slices.IndexFunc(rs, func(v store.Review) bool { return v.Focus == "correctness" })
+	if i < 0 || !rs[i].Fixed || rs[i].Model != "haiku" || rs[i].Effort != "low" {
+		t.Fatalf("the fixed review: %+v", rs)
 	}
 }
 
@@ -248,7 +388,7 @@ func TestRiskSetsTheReviewAndLowRiskMergesWhereAllowed(t *testing.T) {
 	if tk.Risk != "high" || tk.RiskWhy != "edits a migration" {
 		t.Fatalf("risk: %q %q", tk.Risk, tk.RiskWhy)
 	}
-	tk, _ = s.startRound(tk, "") // the reviewers don't start, with no claude here
+	tk, _ = s.startRound(tk, "", store.Round{}) // the reviewers don't start, with no claude here
 	if got, _ := s.board.Get(tk.ID); !slices.ContainsFunc(lastRound(got).Reviews, func(v store.Review) bool { return v.Focus == riskFocus }) {
 		t.Fatalf("a high-risk round's reviewers: %+v", lastRound(got).Reviews)
 	}
@@ -276,6 +416,48 @@ func TestRiskSetsTheReviewAndLowRiskMergesWhereAllowed(t *testing.T) {
 	r.s.prefs.Set(autoMergeLowPref, json.RawMessage("true"), nil)
 	if got := settle(); !got.Merging || got.Stage != "review" || got.PR != 7 {
 		t.Fatalf("a low-risk ticket with a clean review where it is allowed: %+v", got)
+	}
+}
+
+// TestATicketSetToMergeOnItsOwn merges once its review is clean whatever its
+// risk and the board's low-risk switch; sent back, it waits for the reader
+// again, and a slice can't be set to.
+func TestATicketSetToMergeOnItsOwn(t *testing.T) {
+	r := newTrunkRepo(t)
+	fakeGH(t)
+	tk := r.ticketOn("rename", "build", "rename.txt", "renamed\n")
+	guide := `{"steps":[{"part":"internals","title":"x","file":"rename.txt","start":1,"end":1,"say":"x"}]}`
+	patch := func(id, body string) int {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("PATCH", "/api/board/"+id, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Host = "127.0.0.1"
+		r.s.Handler("").ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if code := patch(tk.ID, `{"autoMerge":true}`); code != 200 {
+		t.Fatalf("setting it: %d", code)
+	}
+	got, _ := r.s.board.Update(tk.ID, func(x *store.Ticket) error {
+		x.Risk = "high"
+		x.Rounds = []store.Round{{Phase: "guide", Reviews: []store.Review{{Focus: "correctness"}}}}
+		return nil
+	})
+	if _, err := r.s.saveGuide(got, guide); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = r.s.board.Get(tk.ID); !got.Merging || got.Stage != "review" || got.PR != 7 {
+		t.Fatalf("a ticket set to merge on its own, after a clean review: %+v", got)
+	}
+
+	r.s.moveTicket(tk.ID, "build", "not yet") // telling the absent builder fails; the move stands
+	if got, _ = r.s.board.Get(tk.ID); got.AutoMerge || got.Merging {
+		t.Fatalf("sent back, it still merges on its own: %+v", got)
+	}
+
+	slice, _ := r.s.board.Add(store.Ticket{Title: "Part", Parent: tk.ID, Slice: 1})
+	if code := patch(slice.ID, `{"autoMerge":true}`); code == 200 {
+		t.Fatal("a slice was set to merge on its own")
 	}
 }
 
@@ -326,7 +508,7 @@ func TestReviewRoundGoesBackAndForthUntilEveryFindingHolds(t *testing.T) {
 	s.board.Update(tk.ID, func(x *store.Ticket) error {
 		x.Stage, x.Worktree, x.Branch = "build", t.TempDir(), "b"
 		x.Sessions = map[string]string{roleBuilder: builderID, roleReviewer: reviewerID}
-		x.Rounds = []store.Round{{Templates: ReviewTemplates, Phase: "review", Session: reviewerID}}
+		x.Rounds = []store.Round{{Templates: []string{"correctness", "quality", "tests"}, Phase: "review", Session: reviewerID}}
 		return nil
 	})
 	round := func() store.Round {
@@ -481,6 +663,79 @@ func TestSuggestedFollowUpIsTheReadersToFile(t *testing.T) {
 	}
 }
 
+// TestASuggestionsLabels: a suggestion carries its ticket's labels, or those
+// the agent gives in their place, which must be the board's own; filed, the
+// follow-up has them, as the reader last set them.
+func TestASuggestionsLabels(t *testing.T) {
+	s := boardServer(t)
+	tk, _ := s.board.Add(store.Ticket{Title: "Services", Labels: []string{"Service"}})
+	s.board.Add(store.Ticket{Title: "Flaky tests", Labels: []string{"Frontend"}})
+	suggest := func(title string, labels ...string) error {
+		_, err := s.report(tk.ID, agentReport{Role: roleReviewer, Verb: "suggest", Args: []string{title}, Body: "x", Labels: labels})
+		return err
+	}
+	if err := suggest("New area", "Kernel"); err == nil || !strings.Contains(err.Error(), "Frontend, Service") {
+		t.Fatalf("a label the board hasn't was taken, or the board's weren't named: %v", err)
+	}
+	suggest("Same area")
+	suggest("Tests time out", "frontend")
+	got, _ := s.board.Get(tk.ID)
+	if len(got.Suggestions) != 2 || !slices.Equal(got.Suggestions[0].Labels, []string{"Service"}) || !slices.Equal(got.Suggestions[1].Labels, []string{"Frontend"}) {
+		t.Fatalf("suggestions' labels: %+v", got.Suggestions)
+	}
+	if out, _ := s.showTicket(tk.ID, "", nil); !strings.Contains(out, "the board's are Frontend, Service") {
+		t.Fatalf("the agent isn't shown the board's labels: %q", out)
+	}
+
+	r := httptest.NewRequest(http.MethodPatch, "/", strings.NewReader(`{"labels":["Frontend","CI"]}`))
+	r.SetPathValue("id", tk.ID)
+	r.SetPathValue("sid", "S2")
+	s.handleEditSuggestion(httptest.NewRecorder(), r)
+	r = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"file":true}`))
+	r.SetPathValue("id", tk.ID)
+	r.SetPathValue("sid", "S2")
+	s.handleSuggestion(httptest.NewRecorder(), r)
+	for _, x := range s.board.List() {
+		if x.Title == "Tests time out" && !slices.Equal(x.Labels, []string{"Frontend", "CI"}) {
+			t.Fatalf("the filed follow-up's labels: %v", x.Labels)
+		}
+	}
+}
+
+// TestAFollowUpIsntOfferedTwice: a ticket's agents, and those of its other
+// slices, see what was offered already, filed or dismissed, and an offer by
+// the same title is refused.
+func TestAFollowUpIsntOfferedTwice(t *testing.T) {
+	s := boardServer(t)
+	parent, _ := s.board.Add(store.Ticket{Title: "Services", Stage: "build", Sliced: true})
+	one, _ := s.board.Add(store.Ticket{Title: "Deploy", Stage: "build", Parent: parent.ID, Slice: 1})
+	two, _ := s.board.Add(store.Ticket{Title: "Restart", Stage: "build", Parent: parent.ID, Slice: 2})
+	suggest := func(id, title string) error {
+		_, err := s.report(id, agentReport{Role: roleReviewer, Verb: "suggest", Args: []string{title}, Body: "x"})
+		return err
+	}
+	suggest(one.ID, "Frontend tests time out")
+	suggest(one.ID, "Logs carry no attempt number")
+	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"file":false}`))
+	r.SetPathValue("id", one.ID)
+	r.SetPathValue("sid", "S1")
+	s.handleSuggestion(httptest.NewRecorder(), r)
+
+	if err := suggest(two.ID, "frontend tests time out"); err == nil || !strings.Contains(err.Error(), "dismissed") {
+		t.Fatalf("a dismissed follow-up was offered again from a sibling: %v", err)
+	}
+	out, _ := s.showTicket(two.ID, "", nil)
+	if !strings.Contains(out, "Follow-ups already offered") || !strings.Contains(out, `"Logs carry no attempt number" (waiting on the reader)`) {
+		t.Fatalf("a sibling slice's agent isn't shown what was offered: %q", out)
+	}
+	if err := suggest(one.ID, "Another"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.board.Get(one.ID); got.Suggestions[len(got.Suggestions)-1].ID != "S3" {
+		t.Fatalf("a suggestion's ID was reused: %+v", got.Suggestions)
+	}
+}
+
 func TestBuilderQuestionGoesToThePlannerAndBack(t *testing.T) {
 	s := boardServer(t)
 	tk, _ := s.board.Add(store.Ticket{Title: "Retry dropped dispatches"})
@@ -624,7 +879,7 @@ func TestSubTicketShowsItsParentsBackground(t *testing.T) {
 	s.board.SaveDoc(api.ID, "ticket", "## Goal\nThe parent's behaviour, through the API.")
 	s.board.Add(store.Ticket{Title: "Services in the web UI", Parent: parent.ID, After: []string{api.ID}, Stage: "plan", Started: "plan"})
 
-	out, err := s.showTicket(api.ID, nil)
+	out, err := s.showTicket(api.ID, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -987,6 +1242,13 @@ func TestGoToFileAndSearchLookInATicketsWorktree(t *testing.T) {
 	if got := get("/api/diff?scope=working"); strings.Contains(got, "bench_test.go") {
 		t.Fatalf("the checkout listed the worktree's work: %s", got)
 	}
+	// The Code view's file tree and files, open on the ticket's branch.
+	if got := get("/api/tree?scope=working&in=" + tk.ID); !strings.Contains(got, `"bench_test.go"`) {
+		t.Fatalf("the worktree's tree wasn't listed: %s", got)
+	}
+	if got := get("/api/file?path=bench_test.go&scope=working&side=new&in=" + tk.ID); !strings.Contains(got, "benchOnBranch") {
+		t.Fatalf("the worktree's uncommitted file wasn't read: %s", got)
+	}
 	if got := get("/api/files?q=x&in=NOPE-1"); !strings.HasPrefix(got, "404") {
 		t.Fatalf("an unknown ticket: %s", got)
 	}
@@ -1051,6 +1313,107 @@ func TestAPartTakesItsParentsLabels(t *testing.T) {
 	t.Fatal("no part was made")
 }
 
+// TestAMergedSliceIsntOnTheTrunk: a slice merged into its parent's branch
+// releases its next sibling, but not a ticket that follows it up or waits for
+// it, until the parent merges. Past the Inbox, approving a ticket whose wait
+// isn't merged asks first, and its agent is told what it lacks.
+func TestAMergedSliceIsntOnTheTrunk(t *testing.T) {
+	s := boardServer(t)
+	parent, _ := s.board.Add(store.Ticket{Title: "Services", Stage: "build", Sliced: true, Branch: "services"})
+	first, _ := s.board.Add(store.Ticket{Title: "Deploy", Stage: "merged", Parent: parent.ID, Slice: 1})
+	second, _ := s.board.Add(store.Ticket{Title: "Restart", Stage: "build", Parent: parent.ID, Slice: 2, After: []string{first.ID}})
+	follow, _ := s.board.Add(store.Ticket{Title: "Say why", From: first.ID})
+	waiting, _ := s.board.Add(store.Ticket{Title: "Waits", Stage: "plan", Ready: true, After: []string{first.ID}})
+	if w := s.waitsFor(second); len(w) != 0 {
+		t.Fatalf("the next slice still waits for %v", w)
+	}
+	if w := s.waitsFor(follow); len(w) != 1 || w[0] != parent.ID {
+		t.Fatalf("a follow-up of a merged slice waits for %v, not its parent", w)
+	}
+	if waiting.After[0] != parent.ID || second.After[0] != first.ID {
+		t.Fatalf("waits on a slice are kept as %v, and a sibling's as %v", waiting.After, second.After)
+	}
+	if err := s.checkWaits(waiting.ID, "build", false); err == nil {
+		t.Fatal("a plan waiting on an unmerged ticket was approved without asking")
+	}
+	if err := s.checkWaits(waiting.ID, "scope", false); err != nil {
+		t.Fatalf("sending it back asked: %v", err)
+	}
+	if note := s.originNote(waiting); !strings.Contains(note, "waits for "+parent.ID) || !strings.Contains(note, "...services`") {
+		t.Fatalf("its builder would be told %q", note)
+	}
+	if note := s.originNote(follow); !strings.Contains(note, "follows up "+first.ID+", a slice of "+parent.ID) {
+		t.Fatalf("a follow-up of a slice would be told %q", note)
+	}
+	for _, v := range s.ticketViews() {
+		if v.ID == waiting.ID && needsReader(v) != "" {
+			t.Fatal("a plan ready but waiting raised a notice")
+		}
+	}
+
+	s.board.Update(parent.ID, func(x *store.Ticket) error { x.Stage = "merged"; return nil })
+	if w := s.waitsFor(follow); len(w) != 0 || s.checkWaits(waiting.ID, "build", false) != nil {
+		t.Fatalf("the parent merged, the follow-up still waits for %v", w)
+	}
+}
+
+// TestAProposedPartStaysWithItsParent: the scoper's parts are proposals
+// until the reader approves the split. Off the board meanwhile, they can't be
+// started on their own, stay proposed when the parent goes back to the Inbox,
+// and go with the parent when it is deleted.
+func TestAProposedPartStaysWithItsParent(t *testing.T) {
+	s := boardServer(t)
+	parent, _ := s.board.Add(store.Ticket{Title: "Autoscale", Stage: "scope"})
+	if _, err := s.report(parent.ID, agentReport{Role: roleScope, Verb: "split", Args: []string{"Connect a cloud"}, Body: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	var part store.Ticket
+	for _, x := range s.board.List() {
+		if x.Parent == parent.ID {
+			part = x
+		}
+	}
+	isProposed := func() bool {
+		for _, v := range s.ticketViews() {
+			if v.ID == part.ID {
+				return v.Proposed
+			}
+		}
+		t.Fatal("the part is gone")
+		return false
+	}
+	if !isProposed() {
+		t.Fatal("a part of an unapproved split isn't proposed")
+	}
+	if _, err := s.moveTicket(part.ID, "build", ""); err == nil || !strings.Contains(err.Error(), "proposed part") {
+		t.Fatalf("a proposed part was moved on its own: %v", err)
+	}
+	if out, _ := s.showTicket(parent.ID, "", nil); !strings.Contains(out, part.ID+": Connect a cloud (proposed") {
+		t.Fatalf("the parent's scoper isn't shown its parts: %q", out)
+	}
+	s.moveTicket(parent.ID, "inbox", "")
+	if !isProposed() {
+		t.Fatal("back in the Inbox, its part was no longer proposed")
+	}
+
+	s.board.Update(parent.ID, func(x *store.Ticket) error { x.Stage = "scope"; return nil })
+	s.moveTicket(parent.ID, "plan", "")
+	if p, _ := s.board.Get(parent.ID); !p.Split || isProposed() {
+		t.Fatalf("approving the split left its part proposed: split %v", p.Split)
+	}
+
+	other, _ := s.board.Add(store.Ticket{Title: "Other", Stage: "scope"})
+	s.report(other.ID, agentReport{Role: roleScope, Verb: "split", Args: []string{"Its part"}, Body: "x"})
+	req := httptest.NewRequest(http.MethodDelete, "/", nil)
+	req.SetPathValue("id", other.ID)
+	s.handleDeleteTicket(httptest.NewRecorder(), req)
+	for _, x := range s.board.List() {
+		if x.Title == "Its part" {
+			t.Fatal("a deleted ticket's proposed part stayed")
+		}
+	}
+}
+
 func TestSessionsInARepositoryAreToldToFileSmallTickets(t *testing.T) {
 	if got := AgentInstructions(nil, true)(); !strings.Contains(got, "dv ticket file") || !strings.Contains(got, "Keep it small") {
 		t.Fatalf("a repository's sessions are told %q", got)
@@ -1063,7 +1426,7 @@ func TestSessionsInARepositoryAreToldToFileSmallTickets(t *testing.T) {
 // TestApprovingCatchesUpWithAMovedTrunk: a branch approved after its trunk
 // moved on is caught up before it merges. A clean merge dv makes, and a
 // reviewer checks what came in; with nothing found the approval stands.
-// Conflicts go to the builder, and the reader approves again.
+// Conflicts go to the builder.
 // trunkRepo makes the board's repository one with an origin whose main
 // holds shared.txt. land commits a change to main as someone else would;
 // ticketOn cuts a ticket's branch from it, with a commit when file is given.
@@ -1193,6 +1556,8 @@ func TestApprovingCatchesUpWithAMovedTrunk(t *testing.T) {
 		t.Fatalf("the approval stood with no pull request opened: %+v", got)
 	}
 
+	// Its turn in the merge lane comes once the other has landed.
+	s.board.Update(clean.ID, func(x *store.Ticket) error { x.Stage, x.Merging = "merged", false; return nil })
 	// The error is only the absent builder not being told.
 	s.moveTicket(clashing.ID, "merged", "")
 	got, _ = s.board.Get(clashing.ID)
@@ -1278,7 +1643,7 @@ func TestAReviewRoundStartsOnTheLatestTrunk(t *testing.T) {
 	r.land("shared.txt", "one\ntwo, changed on main\nthree\n", "main moves on")
 
 	// The error is only the reviewer not starting, with no claude here.
-	got, conflicts, _ := s.beginRound(clean)
+	got, conflicts, _ := s.beginRound(clean, false)
 	if conflicts || len(got.Rounds) != 1 {
 		t.Fatalf("a clean merge before review: conflicts %v, rounds %+v", conflicts, got.Rounds)
 	}
@@ -1391,12 +1756,12 @@ func TestAPlanIsWrittenInSlicesTheBuilderCommitsOneByOne(t *testing.T) {
 	if p := planReviewPrompt(tk, "origin/main", "", "t", "the plan"); !strings.Contains(p, "No edge case is missed") || !strings.Contains(p, "ready for production") {
 		t.Error("the plan reviewer doesn't check edge cases and readiness for production")
 	}
-	if p := reviewPrompt(store.Ticket{ID: "CAS-1", Branch: "cas-1", Sliced: true}, "origin/main", "correctness", nil, true); !strings.Contains(p, "falls between two slices") {
+	if p := reviewPrompt(store.Ticket{ID: "CAS-1", Branch: "cas-1", Sliced: true}, "origin/main", builtinReviews[0], nil, true); !strings.Contains(p, "falls between two slices") {
 		t.Error("the whole-branch review of a sliced ticket doesn't look between the slices")
 	}
 	// A slice's reviewers judge it against its slice, not the whole plan.
 	slice := store.Ticket{ID: "CAS-2", Title: "Deploy", Branch: "cas-2", Parent: "CAS-1", Slice: 1}
-	if p := reviewPrompt(slice, "cas-1", "correctness", nil, true); !strings.Contains(p, "review it against its slice") {
+	if p := reviewPrompt(slice, "cas-1", builtinReviews[0], nil, true); !strings.Contains(p, "review it against its slice") {
 		t.Error("a slice's reviewer isn't told it is a slice")
 	}
 }
@@ -1533,7 +1898,7 @@ func TestTheReadersCommentsEachGetAnAnswer(t *testing.T) {
 	if s.unanswered(tk, rolePlanner) != "" {
 		t.Fatal("still waiting once answered")
 	}
-	if !strings.Contains(replyRule("plan"), "write that into the plan") {
+	if !strings.Contains(replyRule(tk, "plan"), "write that into the plan") {
 		t.Fatal("an answer that decides something isn't sent into the plan")
 	}
 

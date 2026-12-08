@@ -82,6 +82,13 @@ type Ticket struct {
 	PushedAt time.Time `json:"pushedAt,omitzero"`
 	// Merging is the reader's approval: dv merges once CI passes.
 	Merging bool `json:"merging,omitempty"`
+	// ApprovedAt orders the merge lane. It survives dv's own setbacks - a
+	// catch-up, a CI fix - so the ticket returns to its place; the reader
+	// sending it back gives that up.
+	ApprovedAt time.Time `json:"approvedAt,omitzero"`
+	// MergeNext is holding the merge lane: the one approved ticket allowed to
+	// catch up with the trunk and merge.
+	MergeNext bool `json:"mergeNext,omitempty"`
 	// Sliced is a ticket built as its plan's slices, a ticket each, merged
 	// into its branch one by one; it opens its pull request after the last.
 	// Slice is a slice ticket's number in its parent's plan, from 1.
@@ -91,6 +98,9 @@ type Ticket struct {
 	// "high"; RiskWhy is the planner's reason, or the reader's.
 	Risk    string `json:"risk,omitempty"`
 	RiskWhy string `json:"riskWhy,omitempty"`
+	// AutoMerge is the reader's word that it merges once its agent review is
+	// clean and CI passes, whatever its risk; sending it back takes it back.
+	AutoMerge bool `json:"autoMerge,omitempty"`
 	// FixingCI is an approved ticket's builder fixing CI that failed; the
 	// approval stands if the review of the fix finds nothing. CIFixes counts
 	// the attempts since the reader approved.
@@ -131,6 +141,9 @@ type Ticket struct {
 	// Suggestions are follow-ups an agent offers, for the reader to file or
 	// dismiss.
 	Suggestions []Suggestion `json:"suggestions,omitempty"`
+	// Dismissed are suggestions the reader turned down, kept so agents don't
+	// offer them again.
+	Dismissed []Suggestion `json:"dismissed,omitempty"`
 	// PlanReview is another model's review of the plan, which the planner
 	// answers before the reader sees the plan. NoPlanReview skips it.
 	PlanReview   *Round `json:"planReview,omitempty"`
@@ -161,11 +174,19 @@ type Question struct {
 // Round is one pass of agent review.
 type Round struct {
 	// Kind is "main" for the check of what the trunk brought in as the
-	// branch caught up with it, "" for a review of the branch.
-	Kind      string    `json:"kind,omitempty"`
-	Templates []string  `json:"templates"`
-	Model     string    `json:"model,omitempty"`
-	Session   string    `json:"session,omitempty"` // the lead reviewer's, fresh each round; it writes the guide
+	// branch caught up with it, "new" for a review of only what changed since
+	// Since, "" for a review of the whole branch.
+	Kind  string `json:"kind,omitempty"`
+	Since string `json:"since,omitempty"`
+	// Head is the branch's commit the round settled at, clean: what a later
+	// "new" round needn't read again.
+	Head string `json:"head,omitempty"`
+	// Escalated is its reviewer's reason for ending a "new" or "main" round
+	// in favour of a full one.
+	Escalated string   `json:"escalated,omitempty"`
+	Templates []string `json:"templates"`
+	Model     string   `json:"model,omitempty"`
+	Session   string   `json:"session,omitempty"` // the lead reviewer's, fresh each round; it writes the guide
 	// Reviews are the round's reviewers, one per focus, working side by side;
 	// the first is the lead. A round from before had one, for every focus.
 	Reviews  []Review  `json:"reviews,omitempty"`
@@ -229,6 +250,7 @@ type Suggestion struct {
 	ID      string    `json:"id"`
 	Title   string    `json:"title"`
 	Request string    `json:"request"`
+	Labels  []string  `json:"labels,omitempty"`
 	By      string    `json:"by"` // the role that offered it
 	At      time.Time `json:"at"`
 }
@@ -239,6 +261,10 @@ type Review struct {
 	Focus   string `json:"focus"`
 	Session string `json:"session,omitempty"`
 	Done    bool   `json:"done,omitempty"`
+	// Fixed is set when its review runs on a model of its own, not the round's.
+	Fixed  bool   `json:"fixed,omitempty"`
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
 }
 
 type Finding struct {
@@ -526,7 +552,6 @@ func (b *Board) Add(t Ticket) (Ticket, error) {
 	}
 	t.Title = strings.TrimSpace(t.Title)
 	t.Request = strings.TrimSpace(t.Request)
-	t.Labels = cleanLabels(t.Labels)
 	if t.Stage == "" {
 		t.Stage = "inbox"
 	}
@@ -572,7 +597,6 @@ func (b *Board) Update(id string, change func(*Ticket) error) (Ticket, error) {
 		return Ticket{}, err
 	}
 	t.Title = strings.TrimSpace(t.Title)
-	t.Labels = cleanLabels(t.Labels)
 	if err := b.check(&t); err != nil {
 		return Ticket{}, err
 	}
@@ -624,6 +648,8 @@ func (b *Board) find(id string) *Ticket {
 	return nil
 }
 
+// check refuses a ticket that can't be saved, and points its waits at the
+// tickets that bring their changes to the trunk.
 func (b *Board) check(t *Ticket) error {
 	switch {
 	case t.Title == "":
@@ -637,15 +663,55 @@ func (b *Board) check(t *Ticket) error {
 	case !slices.Contains(TicketRisks, t.Risk):
 		return TicketError(fmt.Sprintf("risk %q is not one of high, low, or none for normal", t.Risk))
 	}
+	var after []string
 	for _, a := range t.After {
-		if a == t.ID {
-			return TicketError("a ticket can't wait on itself")
-		}
-		if b.find(a) == nil {
+		x := b.find(a)
+		if x == nil {
 			return fmt.Errorf("%w: %s", ErrNoTicket, a)
 		}
+		// A slice reaches the trunk with its parent; only its sibling slices,
+		// built on the parent's branch, have it sooner.
+		for x.Slice > 0 && x.Parent != t.Parent && b.find(x.Parent) != nil {
+			x = b.find(x.Parent)
+		}
+		if x.ID == t.ID {
+			return TicketError("a ticket can't wait on itself")
+		}
+		if !slices.Contains(after, x.ID) {
+			after = append(after, x.ID)
+		}
+	}
+	t.After = after
+	t.Labels = b.spellLabels(t.ID, nil, t.Labels)
+	for i := range t.Suggestions {
+		t.Suggestions[i].Labels = b.spellLabels(t.ID, t.Labels, t.Suggestions[i].Labels)
 	}
 	return nil
+}
+
+// spellLabels cleans labels and gives each the spelling in own, else the one
+// another ticket already has it in, the oldest's winning, so "ui" and "UI" stay
+// one label. Ticket self is skipped so the only ticket with a label can still
+// respell it.
+func (b *Board) spellLabels(self string, own, labels []string) []string {
+	labels = cleanLabels(labels)
+	for i, l := range labels {
+		same := func(x string) bool { return strings.EqualFold(x, l) }
+		if j := slices.IndexFunc(own, same); j >= 0 {
+			labels[i] = own[j]
+			continue
+		}
+		for _, o := range b.doc.Tickets {
+			if o.ID == self {
+				continue
+			}
+			if j := slices.IndexFunc(o.Labels, same); j >= 0 {
+				labels[i] = o.Labels[j]
+				break
+			}
+		}
+	}
+	return labels
 }
 
 // cleanLabels trims labels and drops blanks and repeats, ignoring case.
@@ -671,6 +737,7 @@ func (t *Ticket) clone() Ticket {
 	c.Templates = slices.Clone(t.Templates)
 	c.Answered = slices.Clone(t.Answered)
 	c.Suggestions = slices.Clone(t.Suggestions)
+	c.Dismissed = slices.Clone(t.Dismissed)
 	if t.Sessions != nil {
 		c.Sessions = make(map[string]string, len(t.Sessions))
 		for k, v := range t.Sessions {
