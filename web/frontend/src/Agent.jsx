@@ -801,8 +801,26 @@ export default function AgentView({
   // put it once the conversation is in.
   const follow = useRef({ stick: true, anchor: null, opened: null, top: 0, back: null });
   const [away, setAway] = useState(false);
-  // Where the reader left each session scrolled up, to come back to there.
-  const places = useRef(new Map());
+  // Where the reader left each session scrolled up, to come back to there, from
+  // another of the hub's folders or a reload too.
+  const places = useRef(null);
+  places.current ??= loadPlaces();
+  useEffect(() => {
+    const save = () => {
+      const all = loadPlaces();
+      for (const [k, v] of places.current) all.delete(k), all.set(k, v);
+      try {
+        sessionStorage.setItem(PLACES_KEY, JSON.stringify([...all].slice(-50)));
+      } catch {}
+    };
+    const onHide = () => document.visibilityState === "hidden" && save();
+    window.addEventListener("pagehide", save);
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      window.removeEventListener("pagehide", save);
+      document.removeEventListener("visibilitychange", onHide);
+    };
+  }, []);
   const shown = useRef(null);
   shown.current = { items, live, more };
 
@@ -2541,6 +2559,14 @@ export default function AgentView({
 
 let sentNow = 0; // the last question from the code the docked view sent
 const CARET_KEY = `dv:${slug ? slug + ":" : ""}caret`; // { id, at: [start, end] }, for the tab
+const PLACES_KEY = `dv:${slug ? slug + ":" : ""}places`; // [[session id, place]], for the tab
+function loadPlaces() {
+  try {
+    return new Map(JSON.parse(sessionStorage.getItem(PLACES_KEY)) || []);
+  } catch {
+    return new Map();
+  }
+}
 
 // OpenCall opens the conversation page on a call, from the call's own line.
 const OpenCall = createContext(null);
@@ -3994,6 +4020,9 @@ const PAGE_MIN = 40; // px: less is a page laid out to the frame, not its conten
 function ShownPage({ src, name, version, fill }) {
   const ref = useRef(null);
   const [height, setHeight] = useState(0);
+  // Until measured it is .loading, so a place being restored waits for its
+  // real height rather than being pushed by it.
+  const [measured, setMeasured] = useState(false);
   const first = useRef(version);
   useEffect(() => {
     if (version !== first.current) ref.current?.contentWindow?.location.reload();
@@ -4003,6 +4032,7 @@ function ShownPage({ src, name, version, fill }) {
     ref.current?.dispatchEvent(new Event("dv:page", { bubbles: true }));
     const win = ref.current?.contentWindow;
     const doc = ref.current?.contentDocument;
+    setMeasured(true);
     if (fill || !win || !doc?.body) return;
     // A page laid out to its window - 100vh and a margin - outgrows the frame
     // again each time the frame grows. Doing so at once by as much as before,
@@ -4034,7 +4064,15 @@ function ShownPage({ src, name, version, fill }) {
     new win.ResizeObserver(measure).observe(doc.body);
   };
   return (
-    <iframe ref={ref} src={src} title={name} loading="lazy" onLoad={loaded} style={height >= PAGE_MIN ? { height } : undefined} />
+    <iframe
+      ref={ref}
+      className={cx(!measured && "loading")}
+      src={src}
+      title={name}
+      loading="lazy"
+      onLoad={loaded}
+      style={height >= PAGE_MIN ? { height } : undefined}
+    />
   );
 }
 
