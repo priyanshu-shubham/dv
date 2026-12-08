@@ -3,8 +3,8 @@ import { createPortal } from "react-dom";
 import { api } from "./api.js";
 import { Modal, settingsDot, SettingsOverlay, useLogTrouble, useUpdate } from "./Overlays.jsx";
 import { followPrefs, usePref } from "./prefs.js";
-import { Notices, useAppBadge, useHubActivity, useNotices, waitingIn } from "./Notices.jsx";
-import { copyText, cx, isMac, isTyping, LRM, openFolderSession, PHONE, PHONE_APP, relTime, useDismiss, useFixedMenu, useMedia, usePersisted, workingLabel } from "./util.js";
+import { FolderBadge, Notices, useAppBadge, useHubActivity, useNotices, useUnseen, waitingIn } from "./Notices.jsx";
+import { copyText, cx, isMac, isTyping, LRM, openFolderSession, PHONE, PHONE_APP, relTime, useDismiss, useFixedMenu, useMedia, usePersisted } from "./util.js";
 import { enableBack } from "./phone/back.js";
 import { usePush } from "./phone/push.js";
 import { IconBolt, IconBranch, IconCheck, IconChevron, IconDots, IconPlus, IconSearch, IconSettings, IconTemporary, IconX } from "./icons.jsx";
@@ -112,6 +112,8 @@ export default function Hub() {
   // What the folders are doing, for the sessions at work in them.
   const elsewhere = useHubActivity();
   useAppBadge(waitingIn(elsewhere));
+  const unseen = useUnseen(null, elsewhere, "");
+  const unseenIn = useMemo(() => new Set((elsewhere || []).filter((f) => f.sessions?.some((s) => unseen.has(s.id))).map((f) => f.slug)), [elsewhere, unseen]);
   const dot = tabDot(useNotices({ desktop: notices, go: openFolderSession, sound: !phoneApp && settings.noticeSound !== false }));
   const update = useUpdate(settings.updateCheck === false);
   const { dot: settingsMark, note: settingsNote = "" } = settingsDot(update, useLogTrouble());
@@ -373,8 +375,8 @@ export default function Hub() {
                 ))}
                 {shown.map(({ main, worktrees }) => (
                   <div key={main.slug} className={cx("session-row", "hub-row", main.missing && "missing")}>
-                    <Entry folder={main} job={jobs.find((j) => j.path === main.path)} on={on} />
-                    <Worktrees main={main} worktrees={worktrees} jobs={jobs.filter((j) => j.of === main.slug && j.kind !== "clone")} on={on} />
+                    <Entry folder={main} job={jobs.find((j) => j.path === main.path)} unseen={unseenIn.has(main.slug)} on={on} />
+                    <Worktrees main={main} worktrees={worktrees} jobs={jobs.filter((j) => j.of === main.slug && j.kind !== "clone")} unseenIn={unseenIn} on={on} />
                   </div>
                 ))}
                 {q && !shown.length && (
@@ -463,13 +465,13 @@ export default function Hub() {
 
 // Worktrees lists a repository's worktrees on its card, with those still
 // being made.
-function Worktrees({ main, worktrees, jobs, on }) {
+function Worktrees({ main, worktrees, jobs, unseenIn, on }) {
   const making = jobs.filter((j) => !worktrees.some((w) => w.path === j.path));
   if (!worktrees.length && !making.length) return null;
   return (
     <div className="hub-worktrees">
       {worktrees.map((w) => (
-        <Entry key={w.slug} folder={w} main={main} job={jobs.find((j) => j.path === w.path)} on={on} />
+        <Entry key={w.slug} folder={w} main={main} job={jobs.find((j) => j.path === w.path)} unseen={unseenIn.has(w.slug)} on={on} />
       ))}
       {making.map((j) => (
         <div key={j.id} className="hub-worktree">
@@ -500,7 +502,7 @@ function Worktrees({ main, worktrees, jobs, on }) {
 // what dv is doing in it. A worktree (main given) is a row under its
 // repository's card. One open in another dv opens in a tab of its own, as
 // that dv is not this hub's to come back from.
-function Entry({ folder: f, main, job, on }) {
+function Entry({ folder: f, main, job, unseen, on }) {
   const worktree = !!main;
   const [renaming, setRenaming] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -534,9 +536,7 @@ function Entry({ folder: f, main, job, on }) {
   let state;
   if (f.missing) state = <span className="del">Not there anymore</span>;
   else if (f.elsewhere) state = <span title="Opened by a dv started on its own">Open in another dv at {f.elsewhere}</span>;
-  else if (open?.waiting) state = <span className="session-asking">waiting on you</span>;
-  else if (open?.working) state = <span>{workingLabel(open)}</span>;
-  else if (running) state = <span>{open.sessions === 1 ? "a session" : `${open.sessions} sessions`} running</span>;
+  else if (running && !open.working && !open.waiting) state = <span>{open.sessions === 1 ? "a session" : `${open.sessions} sessions`} running</span>;
   // A task's folder is dv's own: it is closed and deleted, never left behind off the hub.
   const menu = [
     { label: "Rename", run: () => setRenaming(true) },
@@ -575,6 +575,7 @@ function Entry({ folder: f, main, job, on }) {
             {f.name}
           </span>
         )}
+        <FolderBadge open={open} unseen={unseen} />
         <GitState status={f.status} pr={f.pr} />
         <CardMenu items={menu} />
       </div>

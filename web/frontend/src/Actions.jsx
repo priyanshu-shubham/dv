@@ -215,6 +215,12 @@ export function ActionsPalette({ meta, session, extra = NONE, hub = false, onRun
               </span>
               <span className="sym">{a.name}</span>
               <span className="dim">{note(a)}</span>
+              {a.keys && (
+                <>
+                  <span className="spacer" />
+                  <kbd>{a.keys}</kbd>
+                </>
+              )}
             </button>
             {ran.has(a.id) && (
               <button className="ghost action-output" onMouseMove={() => setSel(i)} onClick={() => onOutput(a.id)}>

@@ -12,7 +12,7 @@ import { usePref } from "./prefs.js";
 export const THEMES = {
   dark: { name: "Near-black", bg: "#0a0a0a", panel: "#141414", bar: "#1e1e1e", fg: "#d6d6d6", accent: "#5b9dff" },
   graphite: { name: "Graphite", bg: "#121212", panel: "#191919", bar: "#1f1f1f", fg: "#e6e6e6", accent: "#a78bfa" },
-  obsidian: { name: "Obsidian", bg: "#050505", panel: "#0e0e0e", bar: "#151515", fg: "#e4e4e4", accent: "#2dd4bf" },
+  obsidian: { name: "Obsidian", bg: "#0a0a0a", panel: "#121212", bar: "#181818", fg: "#e4e4e4", accent: "#2dd4bf" },
   ember: { name: "Ember", bg: "#0c0a08", panel: "#15120f", bar: "#1c1814", fg: "#ebe3d9", accent: "#f2a65a" },
   light: { name: "Light", bg: "#ffffff", panel: "#f3f3f3", bar: "#e9e9e9", fg: "#1f1f1f", accent: "#0969da" },
 };
@@ -31,6 +31,7 @@ export const CODE_FONTS = {
   jetbrains: ["JetBrains Mono", '"JetBrains Mono Variable"'],
   geist: ["Geist Mono", '"Geist Mono Variable"'],
   fira: ["Fira Code", '"Fira Code Variable"'],
+  commit: ["Commit Mono", '"Commit Mono"'],
   system: ["System", "ui-monospace, monospace"],
 };
 export const CODE_SIZES = [11, 12, 13, 14, 15];
@@ -39,7 +40,7 @@ export const CODE_SIZES = [11, 12, 13, 14, 15];
 // accent, the tab or the code size, which are the computer's and the reader's.
 export const LOOK_KEYS = ["density", "corners", "glass", "glow", "changes", "uiFont", "codeFont"];
 export const LOOKS = {
-  glass: { name: "Glass", theme: "obsidian", corners: "round", glass: true, glow: "soft", changes: "gutter", uiFont: "inter" },
+  glass: { name: "Glass", theme: "obsidian", corners: "round", glass: true, glow: "soft", changes: "light", uiFont: "inter", codeFont: "commit" },
   dark: { name: "Near-black", theme: "dark" },
   graphite: { name: "Graphite", theme: "graphite", density: "roomy", corners: "round", uiFont: "geist", codeFont: "geist" },
   ember: { name: "Ember", theme: "ember", density: "compact", corners: "sharp", uiFont: "plex" },
@@ -94,7 +95,7 @@ export function appearanceOf(theme, s) {
   const accent = accentOf(s);
   const attrs = {
     theme: word(theme),
-    code: word(s.codeColors) || "github",
+    code: word(s.codeColors) || "dusk",
     density: word(s.density),
     corners: word(s.corners),
     changes: word(s.changes),

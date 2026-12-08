@@ -13,6 +13,9 @@
 @import "@fontsource-variable/ibm-plex-sans/wght.css";
 @import "@fontsource-variable/geist-mono/wght.css";
 @import "@fontsource-variable/fira-code/wght.css";
+@import "@fontsource/commit-mono/400.css";
+@import "@fontsource/commit-mono/400-italic.css";
+@import "@fontsource/commit-mono/600.css";
 /* The phone app's look, all of it under html.phone. */
 @import "./phone/phone.css";
 @import "@xterm/xterm/css/xterm.css";
@@ -47,6 +50,8 @@
   --border: #2c2c2c;
   --border-soft: #222222;
   --border-strong: #3e3e3e;
+  --card-lip: rgba(255, 255, 255, 0.035);
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 32px -16px rgba(0, 0, 0, 0.7);
 
   --fg: #d6d6d6;
   --fg-2: #a0a0a0;
@@ -67,8 +72,8 @@
   --add-bg: rgba(63, 185, 80, 0.11);
   --del-bg: rgba(248, 81, 73, 0.11);
   --mod-bg: rgba(210, 153, 34, 0.09);
-  --add-word: rgba(63, 185, 80, 0.3);
-  --del-word: rgba(248, 81, 73, 0.28);
+  --add-word: rgba(63, 185, 80, 0.22);
+  --del-word: rgba(248, 81, 73, 0.24);
   --add-soft: rgba(63, 185, 80, 0.14);
   --mark: rgba(255, 208, 92, 0.32);
   --mark-on: rgba(255, 150, 40, 0.6);
@@ -106,6 +111,8 @@
   --border: #d4d4d4;
   --border-soft: #e2e2e2;
   --border-strong: #b4b4b4;
+  --card-lip: rgba(255, 255, 255, 0.7);
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 10px 28px -18px rgba(0, 0, 0, 0.18);
 
   --fg: #1f1f1f;
   --fg-2: #5f5f5f;
@@ -174,14 +181,14 @@
 }
 
 :root[data-theme="obsidian"] {
-  --bg: #050505;
-  --bg-panel: #0e0e0e;
-  --bg-bar: #151515;
-  --bg-shell: #171717;
-  --bg-raised: #171717;
-  --border: #262626;
-  --border-soft: #1b1b1b;
-  --border-strong: #3a3a3a;
+  --bg: #0a0a0a;
+  --bg-panel: #121212;
+  --bg-bar: #181818;
+  --bg-shell: #1b1b1b;
+  --bg-raised: #1b1b1b;
+  --border: #2a2a2a;
+  --border-soft: #1f1f1f;
+  --border-strong: #3e3e3e;
   --fg: #e4e4e4;
   --fg-2: #a3a3a3;
   --fg-3: #878787;
@@ -262,7 +269,7 @@
 /* A picked accent is --pick; the theme's grounds decide how it is drawn. On
    a dark one it is lifted until it reads as text, on light one darkened, and
    what sits on it as a fill is white or black, whichever it holds 4.5:1 with. */
-:root:not(.phone)[data-accent] {
+:root[data-accent] {
   --accent: oklch(from var(--pick) max(l, 0.7) c h);
   --accent-fill: var(--pick);
   --accent-fg: oklch(from var(--pick) clamp(0, (0.6 - l) * 1000, 1) 0 0);
@@ -285,27 +292,31 @@
   --tab-color: oklch(from var(--tab-mark, #888888) min(l, 0.52) c h);
 }
 
-:root:not(.phone)[data-ui-font="inter"] {
+:root[data-ui-font="inter"] {
   --font-ui: "Inter Variable", ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
-:root:not(.phone)[data-ui-font="geist"] {
+:root[data-ui-font="geist"] {
   --font-ui: "Geist Variable", ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
-:root:not(.phone)[data-ui-font="plex"] {
+:root[data-ui-font="plex"] {
   --font-ui: "IBM Plex Sans Variable", ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
-:root:not(.phone)[data-code-font="geist"] {
+:root[data-code-font="geist"] {
   --font-mono: "Geist Mono Variable", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 
-:root:not(.phone)[data-code-font="fira"] {
+:root[data-code-font="fira"] {
   --font-mono: "Fira Code Variable", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 
-:root:not(.phone)[data-code-font="system"] {
+:root[data-code-font="commit"] {
+  --font-mono: "Commit Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+:root[data-code-font="system"] {
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 
@@ -342,7 +353,7 @@
 /* transparent rather than none: a shifted line's gutter paints its tint in a
    gradient, which none would void. */
 :root:not(.phone)[data-changes="light"] :is(.cell.add, .cell.del):not(.sel, .hit) {
-  --tint: color-mix(in srgb, var(--row-tint) 50%, transparent);
+  --tint: color-mix(in srgb, var(--row-tint) 70%, transparent);
 }
 
 :root:not(.phone)[data-changes="light"] .cell.add {
@@ -357,19 +368,19 @@
   --tint: transparent;
 }
 
-:root:not(.phone)[data-changes="gutter"] .cell.add:not(.hit) .gutter {
+:root:not(.phone):is([data-changes="gutter"], [data-changes="light"]) .cell.add:not(.hit) .gutter {
   box-shadow: inset 3px 0 0 var(--add);
 }
 
-:root:not(.phone)[data-changes="gutter"] .cell.del:not(.hit) .gutter {
+:root:not(.phone):is([data-changes="gutter"], [data-changes="light"]) .cell.del:not(.hit) .gutter {
   box-shadow: inset 3px 0 0 var(--del);
 }
 
-:root:not(.phone)[data-changes="gutter"] .cell.add .ln {
+:root:not(.phone):is([data-changes="gutter"], [data-changes="light"]) .cell.add .ln {
   color: var(--add);
 }
 
-:root:not(.phone)[data-changes="gutter"] .cell.del .ln {
+:root:not(.phone):is([data-changes="gutter"], [data-changes="light"]) .cell.del .ln {
   color: var(--del);
 }
 
@@ -726,6 +737,22 @@ button.ghost.on {
   cursor: default;
 }
 
+/* The file's tools step back until the pointer comes to its head. */
+.file-head :is(.view-file, .attach-btn, .viewed:not(.on)) {
+  color: var(--fg-3);
+  transition: color 0.12s ease;
+}
+
+.file-head:hover :is(.view-file, .attach-btn, .viewed:not(.on)) {
+  color: var(--fg-2);
+}
+
+/* A diff's head repeats file after file, so its tools are icons, named in
+   their titles; Viewed keeps its word, as the one a review turns on. */
+.file-head.icon-tools :is(.view-file, .attach-btn, .btn:not(.viewed)) .btn-label {
+  display: none;
+}
+
 button.primary {
   display: inline-flex;
   align-items: center;
@@ -801,8 +828,8 @@ a.link:hover {
 /* ---------- top bar ---------- */
 
 /* The repository in the middle, held there by equal sides; how the page is
-   drawn and the tools on the right. Its own shade is what separates it from
-   the panels below; there is no line. */
+   drawn and the tools on the right. It sits on the page's ground with no
+   shade of its own, so the cards below float on one surface. */
 .topbar {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
@@ -810,7 +837,6 @@ a.link:hover {
   gap: 12px;
   height: var(--bar-h);
   padding: 0 8px;
-  background: var(--bg-bar);
   white-space: nowrap;
   /* Sideways only, so the menus can still drop below the bar. */
   overflow-x: clip;
@@ -1570,15 +1596,15 @@ button.headref:hover {
   box-shadow: inset 0 0 0 1px var(--border-soft);
 }
 
-/* Shared out evenly, so the padding only matters in a narrow sidebar, where
-   five modes need all the room there is, and a word cut short there ends in
-   an ellipsis rather than running into the next. */
+/* Each as wide as its name, the room left shared out, so a long name like
+   Terminal is not cut to an even share while Diff has room to spare. Only a
+   sidebar too narrow for them all ends a word in an ellipsis. */
 .sidebar-modes .seg > button {
   display: block;
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
   height: calc(var(--ctl-h) + 2px);
-  padding: 0 4px;
+  padding: 0 5px;
   overflow: hidden;
   line-height: calc(var(--ctl-h) + 2px);
   text-overflow: ellipsis;
@@ -1607,6 +1633,20 @@ button.headref:hover {
   gap: 4px;
   padding: 0 4px 0 8px;
   color: var(--fg);
+}
+
+/* A pill like the folder and branch beside it, so the bar has one kind of
+   control in it. */
+:root:not(.phone) .topbar .scope-button {
+  height: calc(var(--ctl-h) + 4px);
+  padding: 0 8px 0 12px;
+  border-radius: var(--r-pill);
+  background: var(--bg-input);
+  box-shadow: inset 0 0 0 1px var(--border-soft);
+}
+
+:root:not(.phone) .topbar .scope-button:hover {
+  background: var(--bg-hover);
 }
 
 .scope-button > svg {
@@ -1966,6 +2006,7 @@ button.headref:hover {
   margin: 12px 0 12px 12px;
   border: 1px solid var(--border-soft);
   border-radius: var(--r-xl);
+  box-shadow: var(--card-shadow);
 }
 
 :root:not(.phone) .main.side-right > .sidebar {
@@ -2055,6 +2096,7 @@ button.headref:hover {
 .file:is(.agent-edit, .agent-shown-card) {
   --edge: var(--border-soft);
   border-radius: var(--r-lg);
+  box-shadow: var(--card-shadow);
 }
 
 .content .file > .file-head,
@@ -2086,15 +2128,16 @@ button.headref:hover {
 .file:is(.agent-edit, .agent-shown-card) > .file-head::after {
   z-index: -1;
   border: 1px solid var(--edge);
-  border-bottom: 0;
+  border-bottom-color: color-mix(in srgb, var(--edge) 70%, transparent);
   border-radius: var(--r-lg) var(--r-lg) 0 0;
-  background: var(--bg-panel);
+  background: linear-gradient(color-mix(in srgb, var(--fg) 2.5%, var(--bg-panel)), var(--bg-panel));
+  box-shadow: inset 0 1px 0 var(--card-lip);
 }
 
 /* Folded, the head is the whole card. */
 .content .file > .file-head:last-child::after,
 .file:is(.agent-edit, .agent-shown-card) > .file-head:last-child::after {
-  border-bottom: 1px solid var(--edge);
+  border-bottom-color: var(--edge);
   border-radius: var(--r-lg);
 }
 
@@ -2379,6 +2422,7 @@ textarea.pad:focus {
   display: flex;
   align-items: center;
   gap: 6px;
+  padding: 4px 10px 0;
 }
 
 .thread-head .thread-loc {
@@ -2486,7 +2530,12 @@ textarea.pad:focus {
 }
 
 :root:not(.phone) .file-row.on {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 50%, transparent);
+  box-shadow: none;
+}
+
+.file-row.on .name {
+  color: var(--fg);
+  font-weight: 500;
 }
 
 :root:not(.phone) .dir-row.holds-active {
@@ -2516,6 +2565,14 @@ textarea.pad:focus {
   font-variant-numeric: tabular-nums;
 }
 
+.file-row .counts .add {
+  color: color-mix(in srgb, var(--add) 75%, var(--fg-3));
+}
+
+.file-row .counts .del {
+  color: color-mix(in srgb, var(--del) 75%, var(--fg-3));
+}
+
 /* A changed file is marked the same way in both modes: its status letter at
    the end of the row, in the status colour. The name stays plain - in Diff
    every file is changed, and in Code the letter and a folder's dot say which. */
@@ -2542,13 +2599,17 @@ textarea.pad:focus {
   width: 14px;
   flex: none;
   text-align: center;
-  font: 700 var(--fs-tag) / 1 var(--font-mono);
+  font: 600 var(--fs-tag) / 1 var(--font-mono);
 }
 
-/* Viewed: the name steps back to the third text tier; its letter keeps its
-   colour so the status still reads. */
+/* Viewed: the row steps back, the letter keeping its colour so the status
+   still reads, and the check says it is done. */
 .file-row.seen .name {
   color: var(--fg-3);
+}
+
+.file-row.seen:not(:hover, .on) :is(.name, .counts) {
+  opacity: 0.6;
 }
 
 /* What git ignores, as VS Code shows it. */
@@ -2558,7 +2619,20 @@ textarea.pad:focus {
 
 .seen-check {
   flex: none;
+  color: var(--add);
+}
+
+.file-icon {
+  flex: none;
   color: var(--fg-3);
+}
+
+.file-row.on .file-icon {
+  color: var(--fg-2);
+}
+
+.file-row.seen:not(:hover, .on) .file-icon {
+  opacity: 0.6;
 }
 
 /* A folder holding changes, in Code mode where most folders hold none. */
@@ -2606,6 +2680,24 @@ textarea.pad:focus {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   container: foot / inline-size;
+  position: relative;
+}
+
+/* How far the review has got, along the foot's top edge. */
+.review-progress {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  background: var(--border-soft);
+}
+
+.review-progress::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(var(--done) * 100%);
+  background: var(--add);
+  transition: width 0.25s ease;
 }
 
 .sidebar-foot .saved-to {
@@ -2702,7 +2794,7 @@ textarea.pad:focus {
   align-items: center;
   gap: 6px;
   height: var(--file-head-h);
-  padding: 0 8px 0 6px;
+  padding: 0 10px 0 8px;
   background: var(--bg-panel);
   white-space: nowrap;
   position: sticky;
@@ -2753,28 +2845,28 @@ textarea.pad:focus {
   font-weight: 400;
 }
 
-/* A long path loses the start of its folder first, then the name. */
+/* A long path loses its whole folder before any of the name. */
 .file-head .file-path {
   display: flex;
   flex: 0 1 auto;
   min-width: 80px;
-  margin: 0;
-  font: 600 var(--fs-sm) / 18px var(--font-mono);
+  margin: 0 0 0 2px;
+  font: 600 var(--fs-sm) / 18px var(--font-ui);
 }
 
 .file-path .dir {
-  flex: 0 1000 auto;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   direction: rtl;
-  color: var(--fg-2);
+  color: var(--fg-3);
   font-weight: 400;
 }
 
 .file-path .name {
-  flex: 0 1 auto;
-  min-width: 0;
+  flex: none;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -3052,6 +3144,12 @@ textarea.pad:focus {
   --tint: var(--accent-soft);
 }
 
+/* The row under the pointer, across both sides in split, so the eye keeps
+   its line from one column to the other. A paint, not a layout. */
+.row:hover > .cell:not(.blank) {
+  background-image: linear-gradient(var(--bg-hover), var(--bg-hover));
+}
+
 /* Where a jump landed in Code mode, marked the way the file viewer marks it. */
 .cell.hit .gutter {
   box-shadow: inset 2px 0 0 var(--accent);
@@ -3144,10 +3242,22 @@ textarea.pad:focus {
 }
 
 .wd {
-  border-radius: 2px;
+  border-radius: 4px;
   padding: 1px 0;
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
+}
+
+.wd-l,
+.fm-l {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.wd-r,
+.fm-r {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
 }
 
 .cell.add .wd {
@@ -3181,7 +3291,7 @@ textarea.pad:focus {
   align-items: center;
   background: color-mix(in srgb, var(--bg-panel) 55%, var(--bg));
   color: var(--fg-3);
-  font: var(--fs-xs) / 1 var(--font-mono);
+  font: var(--fs-xs) / 1 var(--font-ui);
   cursor: pointer;
   min-height: var(--row-h);
 }
@@ -3212,10 +3322,6 @@ textarea.pad:focus {
 .gap .gutter {
   align-self: stretch;
   background: none;
-}
-
-.gap button {
-  font-family: var(--font-mono);
 }
 
 .gap-code {
@@ -3315,6 +3421,13 @@ textarea.pad:focus {
   grid-column: 2;
 }
 
+/* Half a narrow file is too thin to read a comment in: it spans both sides. */
+@container file (max-width: 960px) {
+  .diff-split .row-threads:is(.side-old, .side-new) .thread-slot {
+    grid-column: 1 / -1;
+  }
+}
+
 /* ---------- comments ---------- */
 
 .threads {
@@ -3346,11 +3459,10 @@ textarea.pad:focus {
   gap: 0;
   width: 100%;
   height: var(--row-h);
-  padding: 0 10px;
+  padding: 0;
   text-align: left;
-  font: var(--fs-xs) / 18px var(--font-mono);
+  font: 500 var(--fs-xs) / 18px var(--font-ui);
   color: var(--fg-2);
-  background: var(--bg-active);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4098,6 +4210,12 @@ button.note-label:hover {
 .markdown a,
 a.path-link {
   color: var(--accent);
+  text-decoration: none;
+  text-underline-offset: 3px;
+}
+
+.markdown a:hover {
+  text-decoration: underline;
 }
 
 /* A path opens the file; in output it keeps the text's own look until hovered. */
@@ -4109,6 +4227,13 @@ pre.agent-result a.path-link {
 
 a.path-link:hover {
   text-decoration: underline;
+}
+
+/* The file's mark before its name, in the link's own colour. */
+a.path-link > .file-icon {
+  margin-right: 4px;
+  color: inherit;
+  vertical-align: -1px;
 }
 
 .markdown blockquote {
@@ -6129,6 +6254,36 @@ kbd {
   --hl-list: #66d9ef;
 }
 
+/* dv's own: a few soft hues a step from the text, so the change marks, not
+   the syntax, are what a diff's eye goes to first. */
+:root[data-code="dusk"] {
+  --hl-keyword: #e8a1b0;
+  --hl-entity: #9cc4f0;
+  --hl-constant: #b9a8f2;
+  --hl-string: #d8c49a;
+  --hl-variable: #e5b48c;
+  --hl-comment: #7d818b;
+  --hl-tag: #86cfc3;
+  --hl-heading: #9cc4f0;
+  --hl-list: #d8c49a;
+}
+
+:root[data-code="dusk"][data-theme="light"] {
+  --hl-keyword: #b23a63;
+  --hl-entity: #2d6bb0;
+  --hl-constant: #6a4fc7;
+  --hl-string: #87631d;
+  --hl-variable: #a3541a;
+  --hl-comment: #6b6f78;
+  --hl-tag: #1c7f72;
+  --hl-heading: #2d6bb0;
+  --hl-list: #87631d;
+}
+
+:root[data-code="dusk"] .hljs-comment {
+  font-style: italic;
+}
+
 /* highlight.js's GitHub themes, rule for rule. */
 .hljs-doctag,
 .hljs-keyword,
@@ -6974,6 +7129,41 @@ body.resizing * {
   font-size: var(--fs-xs);
 }
 
+/* A finished turn's steps, folded to one line under what was asked. */
+.agent-turn-fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--ctl-h-sm);
+  margin: 2px 0 4px -6px;
+  padding: 0 6px;
+  border-radius: var(--r-md);
+  color: var(--fg-3);
+  font-size: var(--fs-xs);
+}
+
+.agent-turn-fold:hover {
+  color: var(--fg-2);
+  background: var(--bg-hover);
+}
+
+.agent-turn-fold .dim {
+  color: var(--fg-3);
+}
+
+.agent-turn-fold .dim::before {
+  content: "·";
+  margin-right: 6px;
+}
+
+.agent-turn-fold .twisty {
+  transition: transform 0.12s ease;
+}
+
+.agent-turn-fold.open .twisty {
+  transform: rotate(90deg);
+}
+
 .agent-working-time {
   flex: none;
   font-size: var(--fs-xs);
@@ -7272,6 +7462,16 @@ body.resizing * {
   white-space: nowrap;
 }
 
+/* Grey as the close beside it; showing every step is a state, so it stays lit. */
+button.ghost.agent-steps {
+  color: var(--fg-3);
+}
+
+button.ghost.agent-steps.on {
+  color: var(--fg);
+  background: var(--bg-active);
+}
+
 /* Room between the header and what scrolls under it, which a file's head
    pinned in the conversation keeps below. */
 .agent-log {
@@ -7316,9 +7516,9 @@ body.resizing * {
 .meter {
   position: relative;
   display: inline-block;
-  width: 36px;
-  height: 4px;
-  border-radius: 2px;
+  width: 40px;
+  height: 5px;
+  border-radius: 3px;
   background: var(--bg-active);
   overflow: hidden;
   vertical-align: middle;
@@ -7327,7 +7527,8 @@ body.resizing * {
 .meter > span {
   display: block;
   height: 100%;
-  background: var(--fg-3);
+  border-radius: inherit;
+  background: var(--fg-2);
 }
 
 /* Where Claude Code compacts. */
@@ -7335,8 +7536,8 @@ body.resizing * {
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 1px;
-  background: var(--fg);
+  width: 2px;
+  background: var(--fg-3);
 }
 
 .agent-context-left {
@@ -7389,7 +7590,7 @@ button.ghost.agent-context {
    percent, in slots a plan without that limit leaves empty. */
 .plan-usage {
   display: grid;
-  grid-template-columns: auto repeat(var(--slots, 2), auto var(--bar, 36px) auto);
+  grid-template-columns: auto repeat(var(--slots, 2), auto var(--bar, 40px) auto);
   justify-content: end;
   align-items: center;
   column-gap: 6px;
@@ -7440,8 +7641,12 @@ button.ghost.agent-context {
 /* A narrow sidebar keeps the usage on one line: the bars give way down to a
    stub, then the count of sessions goes, which the list already shows. */
 .plan-limit .meter {
-  flex: 0 1 36px;
+  flex: 0 1 40px;
   min-width: 12px;
+}
+
+.plan-usage .meter {
+  width: auto;
 }
 
 @container foot (max-width: 228px) {
@@ -7778,6 +7983,15 @@ button.ghost.agent-context {
 .agent-prompt:hover .agent-rewind,
 .agent-rewind:has(:focus-visible) {
   visibility: visible;
+}
+
+.agent-prompt-time {
+  align-self: center;
+  padding: 0 4px;
+  color: var(--fg-3);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .agent-chips,
@@ -8343,8 +8557,9 @@ button.agent-working.held:hover {
   background: var(--fg-4);
 }
 
+/* Most calls go fine, so done is quiet; colour is kept for what needs a look. */
 .agent-tool-state.done {
-  background: var(--add);
+  background: color-mix(in srgb, var(--add) 45%, var(--fg-4));
 }
 
 .agent-tool-state.failed {
@@ -8369,7 +8584,7 @@ button.agent-working.held:hover {
 .agent-tool-name {
   flex: none;
   color: var(--fg);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .agent-tool-what {
@@ -8952,6 +9167,10 @@ button.agent-working.held:hover {
   content-visibility: visible;
 }
 
+.agent-edit > .file-body[hidden] {
+  display: none;
+}
+
 /* Code wants the width prose doesn't: an edit reaches out of the reading
    column to the pane's padding either side. The pane is the container, so
    this is half of what it has beyond the column; nothing when it has none. */
@@ -9211,6 +9430,11 @@ button.ghost.composer-add {
   display: block;
 }
 
+/* On the solid button the stop square is solid too, as media controls draw it. */
+.composer-send.stop svg rect {
+  fill: currentColor;
+}
+
 /* Effort under the models, as a row of its levels. */
 .model-efforts {
   display: flex;
@@ -9330,7 +9554,7 @@ button.ghost.composer-add {
 }
 
 /* A small card per session, shaded rather than outlined; the one on screen
-   is ringed, which follows the corners where a rail would bend round them. */
+   takes the accent's tint. */
 .session-row {
   display: flex;
   flex-direction: column;
@@ -9347,8 +9571,88 @@ button.ghost.composer-add {
 }
 
 .session-row.on {
-  background: var(--bg-active);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-active));
+}
+
+:root[data-theme="light"] .session-row.on {
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-active));
+}
+
+/* The tint eats into the grey tiers' contrast, so the open card's lines
+   step up one. */
+.session-row.on :is(.session-last, .session-meta) {
+  color: var(--fg-2);
+}
+
+.session-row.on .session-you {
+  color: var(--fg);
+}
+
+/* What a session wants or is doing, where the eye lands on its card. */
+.session-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  font: 500 var(--fs-tag) / 15px var(--font-ui);
+}
+
+.session-badge.asking {
+  color: var(--mod);
+  background: color-mix(in srgb, var(--mod) 16%, transparent);
+}
+
+.session-badge.busy {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.mode-unseen {
+  display: inline-block;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-left: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+/* Finished while you were in another session: a dot, and the card reads as
+   new until it is opened. */
+.session-unseen {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 2px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.session-row.unseen .session-row-head .name {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.session-row.unseen .session-last {
+  color: var(--fg-2);
+}
+
+/* The session's agent, quiet beside the title; the pointer's close and
+   remove buttons take its place. */
+.session-agent-mark {
+  opacity: 0.6;
+}
+
+.session-row.on .session-agent-mark {
+  opacity: 1;
+}
+
+.session-row:hover .session-agent-mark {
+  display: none;
+}
+
+/* Its ID is for copying, so it shows where the pointer is or on the open one. */
+.session-row:not(:hover, :focus-within, .on) .session-id {
+  visibility: hidden;
 }
 
 .session-row-head {
@@ -9397,11 +9701,26 @@ button.ghost.composer-add {
 }
 
 .session-folder {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   min-width: 0;
-  overflow: hidden;
+  max-width: 60%;
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  background: var(--bg-hover);
   color: var(--fg-2);
+  font: 500 var(--fs-tag) / 15px var(--font-ui);
+}
+
+.session-folder > span {
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.session-folder > svg {
+  flex: none;
 }
 
 .session-temporary {
@@ -11026,9 +11345,9 @@ html.phone .hub-start-tip {
   display: none;
 }
 
-/* A narrow file keeps its header on one line: the line counts go first, then
-   the words on the buttons. */
-@container file (max-width: 640px) {
+/* A narrow file keeps its header on one line: the words on the buttons go
+   first, then the line counts. */
+@container file (max-width: 480px) {
   .file-head .stat {
     display: none;
   }
@@ -11536,6 +11855,12 @@ button.board-label.on {
   min-width: 0;
   background: none;
   box-shadow: inset 0 0 0 1px var(--border-soft);
+}
+
+/* With no tickets anywhere there is no one to give the width to, so the
+   stages share it rather than huddle at the start. */
+.board-cols:not(:has(.board-col:not(.bare))) > .board-col.bare {
+  flex: 1 1 0;
 }
 
 .board-col.drop {

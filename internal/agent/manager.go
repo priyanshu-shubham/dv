@@ -141,7 +141,7 @@ func (m *Manager) Sessions() []Session {
 	for i, id := range m.saved.IDs() {
 		opened[id] = i + 1
 	}
-	temporary, kept := m.saved.TemporaryIDs(), m.saved.KeptIDs()
+	temporary, kept, settled := m.saved.TemporaryIDs(), m.saved.KeptIDs(), m.saved.SettledIDs()
 	m.mu.Lock()
 	procs := make(map[string]*proc, len(m.procs))
 	for id, p := range m.procs {
@@ -161,7 +161,7 @@ func (m *Manager) Sessions() []Session {
 		}
 		row.Running, row.Busy = where(procs[id], live[id])
 		row.Shared = m.shared(id, live[id])
-		row.Temporary, row.Kept = slices.Contains(temporary, id), slices.Contains(kept, id)
+		row.Temporary, row.Kept, row.Settled = slices.Contains(temporary, id), slices.Contains(kept, id), slices.Contains(settled, id)
 		if gw := gateway.Active(); gw != nil && row.Agent == "" {
 			row.Unasked = !gw.Asking(id)
 		}
@@ -224,8 +224,10 @@ func (m *Manager) Sessions() []Session {
 type Activity struct {
 	ID        string    `json:"id"`
 	Title     string    `json:"title,omitempty"`
+	Agent     string    `json:"agent,omitempty"`
 	Running   string    `json:"running,omitempty"`
 	Busy      bool      `json:"busy,omitempty"`
+	Status    string    `json:"status,omitempty"`
 	Shared    bool      `json:"shared,omitempty"`
 	Temporary bool      `json:"temporary,omitempty"`
 	Last      string    `json:"last,omitempty"` // Claude's, when it spoke last
@@ -253,10 +255,13 @@ func (m *Manager) Activity() []Activity {
 	for _, id := range ids {
 		a := Activity{ID: id}
 		a.Running, a.Busy = where(procs[id], live[id])
+		if a.Busy {
+			a.Status = statusOf(procs[id])
+		}
 		a.Shared = m.shared(id, live[id])
 		if path := files[id]; path != "" {
 			if row, ok := m.row(path); ok {
-				a.Title, a.Updated, a.Sent = cmp.Or(row.Title, made[id].Text, row.Prompt), row.Updated, row.Sent
+				a.Title, a.Agent, a.Updated, a.Sent = cmp.Or(row.Title, made[id].Text, row.Prompt), row.Agent, row.Updated, row.Sent
 				if row.LastBy != "you" {
 					a.Last = row.Last
 				}
@@ -572,6 +577,19 @@ func (m *Manager) Remove(id string) error {
 		return err
 	}
 	return m.SetOpen(id, false)
+}
+
+// SetSettled puts a session away, closing it, or brings it back to the list's
+// recent ones. Opening it again unsettles it too.
+func (m *Manager) SetSettled(id string, on bool) error {
+	if err := m.saved.SetSettled(id, on); err != nil {
+		return err
+	}
+	if on {
+		return m.SetOpen(id, false)
+	}
+	m.broker.Notify()
+	return nil
 }
 
 // SetKept keeps a session running: it is not stopped for being idle, and

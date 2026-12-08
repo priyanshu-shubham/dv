@@ -33,6 +33,8 @@ type Session struct {
 	Temporary bool `json:"temporary,omitempty"`
 	// Kept is never stopped for being idle, and starts with dv.
 	Kept bool `json:"kept,omitempty"`
+	// Settled was put away by the user, and stays so until opened again.
+	Settled bool `json:"settled,omitempty"`
 	// Unasked sends what looks like a secret without holding it for the user.
 	Unasked bool `json:"unasked,omitempty"`
 	// The last thing said in it, by "you" or "claude".

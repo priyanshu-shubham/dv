@@ -5,6 +5,7 @@ import { linkPaths, Markdown } from "./links.js";
 import { mathSyntax } from "./math.js";
 import { cx, isSearchKey, LRM, modKey, relTime, searchSeed, useDismiss, useFixedMenu } from "./util.js";
 import { AgentIcon, IconAsk, IconCheck, IconChevronDown, IconNewSession, IconReply, IconSpark, IconUndo } from "./icons.jsx";
+import { FileIcon } from "./fileicons.jsx";
 import { useBack } from "./phone/back.js";
 
 // Comment bodies are markdown. Links are rendered but HTML is not, since the
@@ -70,13 +71,18 @@ function findLoose(text, excerpt) {
   return m ? [m.index, m.index + m[0].length] : null;
 }
 
+// The agent a comment's author names, for its mark; a person gets none.
+const agentOf = (author) =>
+  /codex/i.test(author) ? "codex" : /antigravity|\bagy\b|gemini/i.test(author) ? "agy" : /claude/i.test(author) ? "claude" : null;
+
 function Thread({ thread, onAction, onAttach, compact, ticked, onTick }) {
   const [replying, setReplying] = useState(false);
   const [editing, setEditing] = useState(null);
 
   return (
     <article className={cx("thread", thread.resolved && "resolved")} data-thread={thread.id}>
-      {!compact && thread.quote?.length > 0 && <Quote lines={thread.quote} excerpt={thread.excerpt} />}
+      {/* Under its one line, a quote of it would only say that line again. */}
+      {!compact && thread.quote?.length > 0 && (thread.quote.length > 1 || thread.excerpt) && <Quote lines={thread.quote} excerpt={thread.excerpt} />}
       {compact && (
         <div className="thread-head">
           {onTick && (
@@ -88,6 +94,7 @@ function Thread({ thread, onAction, onAttach, compact, ticked, onTick }) {
               title="Pick it to send with the others"
             />
           )}
+          <FileIcon path={thread.file} size={12} />
           <button className="thread-loc" onClick={() => onAction({ type: "jump", thread })} title="Jump to this line">
             {LRM}
             {thread.file}
@@ -104,6 +111,7 @@ function Thread({ thread, onAction, onAttach, compact, ticked, onTick }) {
       {thread.comments.map((c, i) => (
         <div className="comment" key={c.id}>
           <div className="comment-head">
+            {agentOf(c.author) && <AgentIcon agent={agentOf(c.author)} size={12} />}
             <strong>{c.author}</strong>
             <span className="dim">{relTime(c.createdAt)}</span>
             {c.updatedAt && <span className="dim">(edited)</span>}

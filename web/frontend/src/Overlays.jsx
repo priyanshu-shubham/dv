@@ -18,6 +18,7 @@ import { MachineSetting } from "./Machine.jsx";
 import { tabIconJPEG, tabIconURL } from "./favicon.js";
 import { accentOf, ACCENTS, cleanName, CODE_FONTS, NAME_MAX, CODE_SIZES, LOOK_KEYS, lookOn, LOOKS, tabMark, THEMES, UI_FONTS } from "./appearance.js";
 import { Picker } from "./Picker.jsx";
+import { FileIcon } from "./fileicons.jsx";
 import { useBack } from "./phone/back.js";
 import { PushSetting } from "./phone/PushSetting.jsx";
 import { pushable } from "./phone/push.js";
@@ -231,6 +232,7 @@ export function FilePalette({ initialQuery = "", changed: diffChanged, recent: r
               title={st ? `${h.path} - ${statusLabel[st].toLowerCase()} in this diff` : h.path}
             >
               <span className={cx("dot", st ? "st-" + st : "unchanged")} />
+              <FileIcon path={h.path} />
               <span
                 className="sym"
                 dangerouslySetInnerHTML={{ __html: markMatches(h.path.slice(base), m.map((x) => x - base)) }}
@@ -485,6 +487,7 @@ export function SearchPanel({ initialQuery = "", seed, source, draft, from = "",
         {groups.map(([file, hits]) => (
           <div className="search-group" key={file}>
             <div className="search-file">
+              <FileIcon path={file} size={12} />
               {shortPath(file)} <span className="dim">{hits.length}</span>
             </div>
             {hits.map((h, i) => {
@@ -571,6 +574,7 @@ function SearchPreview({ file, name = file, line, draft, re, cache, onOpen }) {
   return (
     <div className="search-preview">
       <div className="search-file">
+        <FileIcon path={file} size={12} />
         {LRM}
         {name}
         <span className="dim">:{line}</span>
@@ -816,7 +820,7 @@ export const OFF_ON = [
   [true, "On"],
 ];
 
-const CODE_COLORS = [["github", "GitHub"], ["one", "One"], ["solarized", "Solarized"], ["tomorrow", "Tomorrow"], ["monokai", "Monokai"]];
+const CODE_COLORS = [["dusk", "Dusk"], ["github", "GitHub"], ["one", "One"], ["solarized", "Solarized"], ["tomorrow", "Tomorrow"], ["monokai", "Monokai"]];
 const fontChoices = (fonts, base) => Object.entries(fonts).map(([k, [name, family]]) => [k, <span style={{ fontFamily: family || base }}>{name}</span>, name]);
 
 // AppearanceSettings is Settings' first tab. A look sets the theme and the
@@ -827,7 +831,7 @@ function AppearanceSettings({ theme, onTheme, settings: s, onChange, phoneApp })
     <Setting
       label="Code colors"
       note="How code is highlighted. Monokai is dark only: the light theme shows GitHub's."
-      value={s.codeColors || "github"}
+      value={s.codeColors || "dusk"}
       onPick={(v) => onChange({ codeColors: v })}
       choices={CODE_COLORS}
     />
@@ -949,7 +953,7 @@ function AppearanceSettings({ theme, onTheme, settings: s, onChange, phoneApp })
       />
       <Setting
         label="Changed lines"
-        note="How the diff marks an added or deleted line: its whole row shaded, lightly, or only a bar by its number."
+        note="How the diff marks an added or deleted line: its whole row shaded, lightly with a bar by its number, or only the bar."
         value={s.changes || "shaded"}
         onPick={(v) => onChange({ changes: off(v, "shaded") })}
         choices={[["shaded", "Shaded"], ["light", "Light"], ["gutter", "Gutter only"]]}

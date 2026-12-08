@@ -203,6 +203,7 @@ export function applyRanges(html, ranges, cls) {
   let pos = 0; // offset in the plain text the HTML represents
   let ri = 0;
   const tagRe = /<[^>]+>/g;
+  const base = cls.split(" ")[0];
   let last = 0;
   let m;
 
@@ -224,7 +225,10 @@ export function applyRanges(html, ranges, cls) {
         continue;
       }
       const n = Math.min(r[1] - pos, chunk.length - i);
-      out += `<span class="${cls}">` + escapeUnescaped(chunk.slice(i, i + n)) + "</span>";
+      // A range cut by a syntax token's tag: its pieces are marked on the sides
+      // they join, so a highlight rounds only at its own ends.
+      const joins = (pos > r[0] ? ` ${base}-l` : "") + (pos + n < r[1] ? ` ${base}-r` : "");
+      out += `<span class="${cls}${joins}">` + escapeUnescaped(chunk.slice(i, i + n)) + "</span>";
       i += n;
       pos += n;
     }

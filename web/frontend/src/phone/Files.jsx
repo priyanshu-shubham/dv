@@ -6,6 +6,7 @@ import { buildTree } from "../tree.js";
 import { cx } from "../util.js";
 import { useBack } from "./back.js";
 import { Icon } from "./icons.jsx";
+import { FileIcon } from "../fileicons.jsx";
 import { Row } from "./Sheet.jsx";
 
 export default function Files({ entries, loading, shown, threads, onOpen, onOpenIgnored }) {
@@ -65,7 +66,11 @@ export default function Files({ entries, loading, shown, threads, onOpen, onOpen
             ) : (
               <Row
                 key={c.path}
-                icon="file"
+                lead={
+                  <span className="p-row-icon p-file-icon">
+                    <FileIcon path={c.path} size={20} />
+                  </span>
+                }
                 className={cx(c.file?.ignored && "dim")}
                 title={c.name}
                 trail={

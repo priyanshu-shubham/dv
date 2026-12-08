@@ -9,6 +9,7 @@ import { MarkdownDocument, previewKind, PreviewToggle, SvgPreview } from "./Prev
 import { cx, isTyping, LRM, selectedAttr, splitPath, useCopy, usePersisted } from "./util.js";
 import { readPref, usePref } from "./prefs.js";
 import { AgentIcon, IconFile, IconX } from "./icons.jsx";
+import { FileIcon } from "./fileicons.jsx";
 import { Answers } from "./phone/Session.jsx";
 import { HeldFindings } from "./Secrets.jsx";
 import { reloadSecrets } from "./secrets.js";
@@ -946,6 +947,7 @@ function RequestCard({ req, preview: p, what, comments, onComments, view, contex
             {fd.status}
           </span>
         )}
+        <FileIcon path={p.path} />
         <h3 className="file-path copy-path" title={`Copy the path, ${p.path}`} onClick={copy}>
           <span className="dir">
             {LRM}
@@ -963,8 +965,8 @@ function RequestCard({ req, preview: p, what, comments, onComments, view, contex
         <span className="spacer" />
         {shown && !p.problem && (
           <span className="stat">
-            <span className="add">+{fd.additions}</span>
-            <span className="del">-{fd.deletions}</span>
+            {fd.additions > 0 && <span className="add">+{fd.additions}</span>}
+            {fd.deletions > 0 && <span className="del">-{fd.deletions}</span>}
           </span>
         )}
         {previewable && <PreviewToggle kind={kind} on={preview} onChange={setPreview} />}

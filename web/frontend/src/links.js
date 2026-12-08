@@ -8,6 +8,7 @@ import { drawMath } from "./math.js";
 import { useGrammarsVersion } from "./highlight.js";
 import { secretsInHTML, secretsInText, useSecrets } from "./secrets.js";
 import { copyText } from "./util.js";
+import { fileIconHTML } from "./fileicons.jsx";
 
 let known = { files: new Set(), byBase: new Map(), roots: [], version: 0, cache: new Map() };
 const listeners = new Set();
@@ -149,7 +150,8 @@ export function linkPaths(md) {
       t.attrSet("target", "_blank");
       t.attrSet("rel", "noopener noreferrer");
     }
-    return render(tokens, i, opts, env, self);
+    const path = t.attrGet("data-path");
+    return render(tokens, i, opts, env, self) + (path ? fileIconHTML(path) : "");
   };
   return md;
 }

@@ -7,6 +7,7 @@ import { ensureLanguage } from "./highlight.js";
 import { asMedia, MarkdownDocument, Media, previewKind, PreviewToggle, SvgPreview } from "./Preview.jsx";
 import { cx, LRM, splitPath, statusLabel, statusLetter, useCopy } from "./util.js";
 import { IconBack, IconComment, IconForward, IconSplit } from "./icons.jsx";
+import { FileIcon } from "./fileicons.jsx";
 
 export const NO_EXPAND = {};
 export const noop = () => {};
@@ -78,6 +79,7 @@ export default function CodeView({
             {statusLetter(entry)}
           </span>
         )}
+        <FileIcon path={path} />
         <h3 className="file-path copy-path" title={`Copy the path, ${path}`} onClick={copy}>
           <span className="dir">
             {LRM}
@@ -95,8 +97,8 @@ export default function CodeView({
         <span className="spacer" />
         {entry && (
           <span className="stat">
-            <span className="add">+{entry.additions}</span>
-            <span className="del">-{entry.deletions}</span>
+            {entry.additions > 0 && <span className="add">+{entry.additions}</span>}
+            {entry.deletions > 0 && <span className="del">-{entry.deletions}</span>}
           </span>
         )}
         {/* After the count, whose fixed column would otherwise open a gap beside it. */}

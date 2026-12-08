@@ -5,7 +5,7 @@
 import { useState } from "react";
 import { AgentIcon } from "../icons.jsx";
 import { secretsInText } from "../secrets.js";
-import { agentName, byLastSent, heldElsewhere, openFolderSession, cx, limitWindow, plainText, relTime, resetsWhen } from "../util.js";
+import { agentName, byLastSent, heldElsewhere, splitSettled, openFolderSession, cx, limitWindow, plainText, relTime, resetsWhen } from "../util.js";
 import { Icon } from "./icons.jsx";
 import { Row, Sheet, useLongPress, useSwipe } from "./Sheet.jsx";
 import { Marks } from "./Session.jsx";
@@ -13,11 +13,12 @@ import { say, useOpenIn } from "../Notices.jsx";
 
 const isOpen = (s) => s.open || s.running === "dv";
 
-export default function Sessions({ sessions, board, requests, elsewhere, repoRoot, available, usage, onOpen, onClose, onRemove, onRename }) {
+export default function Sessions({ sessions, board, requests, elsewhere, unseen, repoRoot, available, usage, onOpen, onClose, onRemove, onSettle, onRename }) {
   const [held, setHeld] = useState(null); // the session long-pressed
   const [renaming, setRenaming] = useState(null);
   const [limits, setLimits] = useState(false);
   const [boardOpen, setBoardOpen] = useState(false);
+  const [settledOpen, setSettledOpen] = useState(false);
   const [away, closeAway] = useOpenIn(elsewhere);
   const asking = new Map();
   for (const r of requests) if (!asking.has(r.session)) asking.set(r.session, r);
@@ -28,7 +29,7 @@ export default function Sessions({ sessions, board, requests, elsewhere, repoRoo
   const here = sessions.filter((s) => !asking.has(s.id) && !board?.[s.id]);
   const working = here.filter((s) => s.busy && isOpen(s)).sort(byLastSent);
   const open = here.filter((s) => isOpen(s) && !s.busy).sort(byLastSent);
-  const recent = here.filter((s) => !isOpen(s));
+  const [recent, settled] = splitSettled(here.filter((s) => !isOpen(s)), sessions);
 
   // A worktree of this repository is told from the others by its branch.
   const sibling = (f) => !!repoRoot && f.repoRoot === repoRoot;
@@ -37,7 +38,9 @@ export default function Sessions({ sessions, board, requests, elsewhere, repoRoo
       key={(f ? f.slug + "/" : "") + s.id}
       s={s}
       req={req}
+      unseen={unseen?.has(s.id)}
       folder={f && (sibling(f) && f.branch ? f.branch : f.name)}
+      branch={f && sibling(f) && !!f.branch}
       onOpen={() => (f ? openFolderSession(f.slug, s.id) : onOpen(s.id))}
       onHold={f ? null : () => setHeld(s)}
       onSwipe={f ? () => closeAway(f, s) : isOpen(s) ? () => onClose(s.id) : () => onRemove(s.id)}
@@ -112,6 +115,13 @@ export default function Sessions({ sessions, board, requests, elsewhere, repoRoo
       {others.map((a) => row(a.s, a))}
       {recent.length > 0 && <div className="p-sec">Recent</div>}
       {recent.map((s) => row(s))}
+      {settled.length > 0 && (
+        <button className="p-sec p-sec-toggle" aria-expanded={settledOpen} onClick={() => setSettledOpen((o) => !o)}>
+          Settled<span className="p-sec-aside">{settled.length}</span>
+          <Icon name={settledOpen ? "up" : "down"} size={18} />
+        </button>
+      )}
+      {settledOpen && settled.map((s) => row(s))}
       {tucked.length > 0 && (
         <button className="p-sec p-sec-toggle" aria-expanded={boardOpen} onClick={() => setBoardOpen((o) => !o)}>
           Board agents<span className="p-sec-aside">{tucked.length}</span>
@@ -144,6 +154,17 @@ export default function Sessions({ sessions, board, requests, elsewhere, repoRoo
               setHeld(null);
             }}
           />
+          {onSettle && !board?.[held.id] && (
+            <Row
+              icon={held.settled ? "undo" : "check"}
+              title={held.settled ? "Back to Recent" : "Settle"}
+              sub={held.settled ? null : `Done with it: into Settled${isOpen(held) ? ", closing it" : ""}`}
+              onClick={() => {
+                onSettle(held.id, !held.settled);
+                setHeld(null);
+              }}
+            />
+          )}
           {isOpen(held) && (
             <Row
               icon="x"
@@ -174,17 +195,21 @@ export default function Sessions({ sessions, board, requests, elsewhere, repoRoo
 // SessionRow is one session: its agent, its name, the last thing said or what
 // it asks, and how long ago. Swiped past a third of its width, it closes, or
 // when closed already, leaves the list.
-function SessionRow({ s, req, folder, onOpen, onHold, onSwipe, removes }) {
+function SessionRow({ s, req, unseen, folder, branch, onOpen, onHold, onSwipe, removes }) {
   const { ref, dx, armed, touch } = useSwipe(onSwipe);
   const hold = useLongPress(() => onHold?.());
+  const agent = s.agent || "claude";
+  // As the desktop card: waiting on you, then at work, then a finish not yet seen.
   const status = req ? (
     <span className="p-badge-text warn">Needs you</span>
   ) : s.busy && isOpen(s) ? (
-    <span className="p-dot busy" />
-  ) : null;
+    <span className="p-badge-text busy">{s.status ? s.status[0].toUpperCase() + s.status.slice(1) : "Working"}</span>
+  ) : (
+    unseen && <span className="p-unseen" aria-label="Finished since you looked" />
+  );
   const last = plainText(s.last);
   const what = req ? `Wants to ${req.headline}` : last ? (s.lastBy === "you" ? `You: ${last}` : last) : s.prompt;
-  const when = s.running === "terminal" ? "terminal" : s.busy && isOpen(s) ? s.status || "working" : relTime(s.updated);
+  const when = s.running === "terminal" ? "in a terminal" : relTime(s.updated);
 
   return (
     <div className={cx("p-swipe", armed && "armed")} ref={ref}>
@@ -195,14 +220,14 @@ function SessionRow({ s, req, folder, onOpen, onHold, onSwipe, removes }) {
         </div>
       )}
       <button
-        className={cx("p-row p-session", dx !== 0 && "moving")}
+        className={cx("p-row p-session", dx !== 0 && "moving", unseen && !req && !s.busy && "unseen")}
         style={dx ? { transform: `translateX(${dx}px)` } : undefined}
         onClick={() => dx === 0 && onOpen()}
         {...(onHold ? hold : {})}
         {...touch}
       >
-        <span className="p-lead claude">
-          <AgentIcon size={18} />
+        <span className={cx("p-lead", agent)}>
+          <AgentIcon agent={agent} size={18} />
         </span>
         <span className="p-row-body">
           <span className="p-row-top">
@@ -212,7 +237,12 @@ function SessionRow({ s, req, folder, onOpen, onHold, onSwipe, removes }) {
           </span>
           <span className="p-row-sub clamp2">
             {status}
-            {folder && <span className="p-fold">{folder} · </span>}
+            {folder && (
+              <span className="p-fold">
+                {branch && <Icon name="branch" size={12} />}
+                {folder}
+              </span>
+            )}
             {secretsInText(what)}
           </span>
         </span>

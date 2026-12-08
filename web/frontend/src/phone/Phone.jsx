@@ -198,6 +198,7 @@ export default function Phone({ app }) {
   const [boardVisited, setBoardVisited] = useState(tab === "board");
   if (tab === "board" && !boardVisited) setBoardVisited(true);
   const waiting = app.requests.length + (app.elsewhere || []).reduce((n, f) => n + (f.requests?.length || 0), 0);
+  const unseen = app.unseen?.size > 0 && [app.agent.sessions, ...(app.elsewhere || []).map((f) => f.sessions)].flat().some((s) => s && app.unseen.has(s.id));
   const tabs = TABS.filter((t) => !["diff", "terminal", "board"].includes(t.id) || app.modes.includes(t.id));
 
   const title = meta?.repo || slug || "dv";
@@ -247,6 +248,7 @@ export default function Phone({ app }) {
             board={app.agent.board}
             requests={app.requests}
             elsewhere={app.elsewhere}
+            unseen={app.unseen}
             repoRoot={meta?.repoRoot}
             available={app.agent.available}
             usage={[
@@ -257,6 +259,7 @@ export default function Phone({ app }) {
             onOpen={openSession}
             onClose={app.closeSession}
             onRemove={app.removeSession}
+            onSettle={app.settleSession}
             onRename={app.renameSession}
           />
         </section>
@@ -357,7 +360,7 @@ export default function Phone({ app }) {
           <button key={t.id} className={cx("p-nav-item", tab === t.id && "on")} onClick={() => go(t.id)}>
             <span className="p-nav-ind">
               <Icon name={tab === t.id && t.on ? t.on : t.icon} />
-              {t.id === "agent" && waiting > 0 && <span className="p-badge">{waiting}</span>}
+              {t.id === "agent" && (waiting > 0 ? <span className="p-badge">{waiting}</span> : unseen && tab !== "agent" && <span className="p-badge dot" />)}
               {t.id === "comments" && app.openComments > 0 && <span className="p-badge quiet">{app.openComments}</span>}
             </span>
             {t.label}

@@ -312,7 +312,7 @@ export default function Header({
 // whose list each of them fills; a folder outside git has no Diff, and dv on
 // Windows no Terminal. Files is Code mode, by its name in the code. Agent
 // counts what waits to go with the next message.
-export function ModeSwitch({ mode, modes, onMode, attached, uncommitted }) {
+export function ModeSwitch({ mode, modes, onMode, attached, uncommitted, unseen }) {
   const agent = mode === "agent";
   return (
     <div className="seg mode-switch" role="group" aria-label="Mode">
@@ -324,7 +324,7 @@ export function ModeSwitch({ mode, modes, onMode, attached, uncommitted }) {
           title={`The changes (Shift+←/→ steps through the modes)${uncommitted ? ` - ${uncommitted} file${uncommitted === 1 ? "" : "s"} uncommitted` : ""}`}
         >
           Diff
-          {uncommitted > 0 && ` (${uncommitted})`}
+          {uncommitted > 0 && <span className="seg-count">{uncommitted}</span>}
         </button>
       )}
       <button className={cx(mode === "code" && "on")} aria-pressed={mode === "code"} onClick={() => onMode("code")} title="Every file, one at a time (Shift+←/→ steps through the modes)">
@@ -334,9 +334,10 @@ export function ModeSwitch({ mode, modes, onMode, attached, uncommitted }) {
         className={cx(agent && "on")}
         aria-pressed={agent}
         onClick={() => onMode("agent")}
-        title={`Claude Code sessions (Shift+←/→ steps through the modes)${attached ? ` - ${attached} added to your next message` : ""}`}
+        title={`Claude Code sessions (Shift+←/→ steps through the modes)${attached ? ` - ${attached} added to your next message` : ""}${unseen ? ` - ${unseen} finished since you looked` : ""}`}
       >
         Agent
+        {!agent && unseen > 0 && !attached && <span className="mode-unseen" />}
         {/* Keyed by the count, so each addition pulses. */}
         {attached > 0 && (
           <span className="attached-count" key={attached}>

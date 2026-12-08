@@ -1,57 +1,40 @@
-/* The phone app (Phone.jsx): Material 3's dark scheme, as Google's own apps
-   draw it, over dv's parts. Everything is under html.phone, which Phone sets,
-   so the page on a wider screen is untouched. Dark only, whatever Settings say:
-   html.phone:root outranks :root[data-theme]. */
+/* The phone app (Phone.jsx): Material 3's layout - app bar, bottom tabs,
+   floating buttons, sheets - in dv's own colours, fonts and code colours, so
+   it reads as the same app as the desktop. Everything is under html.phone,
+   which Phone sets, so the page on a wider screen is untouched. */
+
+/* Dark only: the light theme is drawn as Obsidian here. */
+html.phone:root[data-theme="light"] {
+  --bg: #0a0a0a;
+  --bg-panel: #121212;
+  --bg-bar: #181818;
+  --bg-shell: #1b1b1b;
+  --bg-raised: #1b1b1b;
+  --bg-hover: rgba(255, 255, 255, 0.05);
+  --bg-active: rgba(255, 255, 255, 0.09);
+  --bg-input: rgba(255, 255, 255, 0.06);
+  --border: #2a2a2a;
+  --border-soft: #1f1f1f;
+  --border-strong: #3e3e3e;
+  --fg: #e4e4e4;
+  --fg-2: #a3a3a3;
+  --fg-3: #878787;
+  --fg-4: #4a4a4a;
+  --accent: #2dd4bf;
+  --accent-fill: #0f766e;
+  --accent-soft: rgba(45, 212, 191, 0.13);
+  --add: #3fb950;
+  --del: #f85149;
+  --mod: #d29922;
+  --add-bg: rgba(63, 185, 80, 0.1);
+  --del-bg: rgba(248, 81, 73, 0.1);
+  --mod-bg: rgba(210, 153, 34, 0.1);
+  color-scheme: dark;
+}
 
 html.phone:root {
-  --bg: #131314;
-  --bg-panel: #1e1f20;
-  --bg-bar: #1e1f20;
-  --bg-shell: #1e1f20;
-  --bg-raised: #282a2c;
-  --bg-hover: rgba(227, 227, 227, 0.08);
-  --bg-active: rgba(227, 227, 227, 0.12);
-  --bg-input: #282a2c;
-  --backdrop: rgba(0, 0, 0, 0.4);
-
-  --border: #444746;
-  --border-soft: #333537;
-  --border-strong: #8e918f;
-
-  --fg: #e3e3e3;
-  --fg-2: #c4c7c5;
-  --fg-3: #8e918f;
-  --fg-4: #5f6368;
-
-  --accent: #a8c7fa;
-  --accent-fill: #a8c7fa;
-  --accent-fg: #062e6f;
-  --accent-soft: rgba(168, 199, 250, 0.14);
-
-  --add: #6dd58c;
-  --del: #f2b8b5;
-  --mod: #fdd663;
-  --add-bg: rgba(109, 213, 140, 0.12);
-  --del-bg: rgba(242, 184, 181, 0.12);
-  --mod-bg: rgba(253, 214, 99, 0.1);
-  --add-word: rgba(109, 213, 140, 0.3);
-  --del-word: rgba(242, 184, 181, 0.28);
-
-  --shadow-pop: 0 2px 6px 2px rgba(0, 0, 0, 0.3), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.5), 0 0 0 1px var(--border-soft);
   --shadow-modal: none;
-
-  --hl-keyword: #ff7b72;
-  --hl-entity: #d2a8ff;
-  --hl-constant: #79c0ff;
-  --hl-string: #a5d6ff;
-  --hl-variable: #ffa657;
-  --hl-comment: #8b949e;
-  --hl-tag: #7ee787;
-  --hl-heading: #a8c7fa;
-  --hl-list: #f2cc60;
-
-  /* Roboto, Android's own; Google Sans where a phone has it. */
-  --font-ui: "Google Sans Text", "Google Sans", Roboto, system-ui, sans-serif;
   --fs-tag: 11px;
   --fs-xs: 12px;
   --fs-sm: 13px;
@@ -66,39 +49,24 @@ html.phone:root {
   --r-lg: 12px;
   --r-xl: 16px;
 
-  /* Material's own roles, for the app's parts. */
-  --m-low: #1b1b1b;
-  --m-surface: #1e1f20;
-  --m-high: #282a2c;
-  --m-highest: #333537;
-  --m-tonal: #004a77;
-  --m-on-tonal: #c2e7ff;
-  --m-container: #0842a0;
-  --m-on-container: #d3e3fd;
-  --m-sel: rgba(168, 199, 250, 0.2);
-  --m-error: #f2b8b5;
-  --m-on-error: #601410;
+  /* Material's roles, from the theme: surfaces step up from the ground in the
+     theme's own grey; tonal is the accent's tint, as a selected session's is. */
+  --m-low: var(--bg-panel);
+  --m-surface: var(--bg-panel);
+  --m-high: color-mix(in srgb, var(--fg) 7%, var(--bg));
+  --m-highest: color-mix(in srgb, var(--fg) 11%, var(--bg));
+  --m-tonal: color-mix(in srgb, var(--accent) 16%, var(--bg-panel));
+  --m-on-tonal: var(--fg);
+  --m-container: var(--fg);
+  --m-on-container: var(--bg);
+  --m-sel: color-mix(in srgb, var(--accent) 20%, transparent);
+  --m-error: var(--del);
+  --m-on-error: var(--bg);
   --m-bar-h: 64px;
-  --m-nav-h: 80px;
+  --m-nav-h: 72px;
   --m-ease: cubic-bezier(0.2, 0, 0, 1);
 
   color-scheme: dark;
-}
-
-/* A picked accent (--pick, from appearance.js) as Material draws its primary
-   on dark: tone 80 to mark with, 20 on it, 30 and 90 for a container; its
-   chroma held down as Material's is, so a vivid pick still reads as tonal. */
-html.phone:root[data-accent] {
-  --accent: oklch(from var(--pick) 0.83 min(c, 0.1) h);
-  --accent-fill: var(--accent);
-  --accent-fg: oklch(from var(--pick) 0.3 min(c, 0.1) h);
-  --accent-soft: oklch(from var(--pick) 0.83 min(c, 0.1) h / 0.14);
-  --hl-heading: var(--accent);
-  --m-tonal: oklch(from var(--pick) 0.38 min(c, 0.08) h);
-  --m-on-tonal: oklch(from var(--pick) 0.92 min(c, 0.05) h);
-  --m-container: oklch(from var(--pick) 0.4 min(c, 0.14) h);
-  --m-on-container: oklch(from var(--pick) 0.93 min(c, 0.04) h);
-  --m-sel: oklch(from var(--pick) 0.83 min(c, 0.1) h / 0.2);
 }
 
 html.phone,
@@ -289,7 +257,8 @@ html.phone ::-webkit-scrollbar {
   display: flex;
   height: calc(var(--m-nav-h) + env(safe-area-inset-bottom));
   padding-bottom: env(safe-area-inset-bottom);
-  background: var(--m-surface);
+  border-top: 1px solid var(--border-soft);
+  background: var(--bg);
 }
 
 .p-nav-item {
@@ -345,6 +314,15 @@ html.phone ::-webkit-scrollbar {
   color: var(--fg);
 }
 
+.p-badge.dot {
+  top: 0;
+  left: 38px;
+  min-width: 8px;
+  height: 8px;
+  padding: 0;
+  background: var(--accent);
+}
+
 .p-fab {
   position: absolute;
   right: 16px;
@@ -364,7 +342,7 @@ html.phone ::-webkit-scrollbar {
 }
 
 .p-fab:active {
-  background-image: linear-gradient(rgba(211, 227, 253, 0.12), rgba(211, 227, 253, 0.12));
+  background-image: linear-gradient(rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.1));
 }
 
 /* The worktree's small one, over New session: the rarer start, a reach further. */
@@ -380,11 +358,11 @@ html.phone ::-webkit-scrollbar {
   border-radius: 14px;
   background: var(--m-high);
   color: var(--fg);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3), 0 4px 8px 3px rgba(0, 0, 0, 0.15);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3), 0 4px 8px 3px rgba(0, 0, 0, 0.15), inset 0 0 0 1px var(--border);
 }
 
 .p-fab-mini:active {
-  background-image: linear-gradient(rgba(211, 227, 253, 0.12), rgba(211, 227, 253, 0.12));
+  background-image: linear-gradient(var(--bg-active), var(--bg-active));
 }
 
 .p-fab-room {
@@ -444,20 +422,25 @@ html.phone ::-webkit-scrollbar {
 
 /* ---- Lists ---- */
 
+/* As the desktop's group headings: small capitals, grey, the count beside. */
 .p-sec {
   display: flex;
   align-items: baseline;
   padding: 20px 16px 6px;
-  color: var(--accent);
-  font-size: 14px;
-  font-weight: 500;
+  color: var(--fg-3);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .p-sec-aside {
   margin-left: 8px;
   color: var(--fg-3);
-  font-size: 12px;
-  font-weight: 400;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
 }
 
 .p-row {
@@ -487,6 +470,12 @@ html.phone ::-webkit-scrollbar {
 
 .p-row.on .p-row-icon {
   color: var(--accent);
+}
+
+.p-file-icon {
+  display: grid;
+  place-items: center;
+  color: var(--fg-3);
 }
 
 .p-row-body {
@@ -608,9 +597,44 @@ html.phone ::-webkit-scrollbar {
   }
 }
 
-.p-fold {
+.p-badge-text.busy {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+
+.p-unseen {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: 1px;
+}
+
+.p-session.unseen .p-row-title {
   color: var(--fg);
+  font-weight: 600;
+}
+
+.p-session.unseen .p-row-sub {
+  color: var(--fg-2);
+}
+
+/* Another folder's session: the folder, or the worktree's branch, as a tag. */
+.p-fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  margin-right: 6px;
+  padding: 0 8px;
+  border-radius: 10px;
+  background: var(--m-high);
+  color: var(--fg-2);
+  font-size: 12px;
   font-weight: 500;
+  vertical-align: 1px;
 }
 
 .p-warn {
@@ -1280,8 +1304,12 @@ html.phone .file-head > .file-comments {
 /* The second row has room for the counts a narrow card leaves out. */
 html.phone .file-head > .stat {
   display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  align-self: center;
+  min-width: 0;
   margin-right: auto;
-  padding-left: 8px;
+  padding-left: 12px;
 }
 
 html.phone .file-head .view-file,

@@ -358,6 +358,8 @@ export const api = {
   agentStart: (id) => req(`/api/agent/sessions/${id}/start`, { method: "POST", body: "{}" }),
   // A temporary session leaves the list once it is closed.
   agentTemporary: (id, temporary) => req(`/api/agent/sessions/${id}/temporary`, { method: "POST", body: JSON.stringify({ temporary }) }),
+  // Settling puts a session in the list's Settled, closing it; opening it again brings it back.
+  agentSettled: (id, settled) => req(`/api/agent/sessions/${id}/settled`, { method: "POST", body: JSON.stringify({ settled }) }),
   // Closes it if open and takes it out of the list; agentTemporary(id, false) brings it back.
   agentRemove: (id) => req(`/api/agent/sessions/${id}/remove`, { method: "POST", body: "{}" }),
   // A kept session is never stopped for being idle, and starts with dv.

@@ -8,6 +8,7 @@ import { TerminalList } from "./Terminal.jsx";
 import { BoardSideList } from "./Board.jsx";
 import { PathFilterPanel } from "./PathFilter.jsx";
 import { BranchRow, ModeSwitch } from "./Header.jsx";
+import { FileIcon } from "./fileicons.jsx";
 import {
   IconCheck, IconChevron, IconCollapse, IconComment, IconExpand, IconFile, IconFilter, IconX,
 } from "./icons.jsx";
@@ -171,6 +172,12 @@ export default function Sidebar({
   // Code mode's decorations: what changed, by path.
   const statusOf = useMemo(() => new Map(files.filter((f) => f.status).map((f) => [f.path, f])), [files]);
   const ignoredCount = useMemo(() => files.reduce((n, f) => n + (f.ignored ? 1 : 0), 0), [files]);
+  const seenCount = useMemo(() => files.reduce((n, f) => n + (viewed.has(f.path) ? 1 : 0), 0), [files, viewed]);
+  const { unseen, sessions, elsewhere } = agent;
+  const unseenCount = useMemo(
+    () => (unseen?.size ? [sessions, ...(elsewhere || []).map((f) => f.sessions)].flat().filter((s) => s && unseen.has(s.id)).length : 0),
+    [unseen, sessions, elsewhere],
+  );
 
   return (
     <aside className="sidebar" ref={rootRef}>
@@ -188,7 +195,7 @@ export default function Sidebar({
       />
       <BranchRow meta={meta} pr={pr} onFinish={onFinishWorktree} onLog={onLog} />
       <div className="sidebar-modes">
-        <ModeSwitch mode={mode} modes={modes} onMode={onMode} attached={attached} uncommitted={uncommitted} />
+        <ModeSwitch mode={mode} modes={modes} onMode={onMode} attached={attached} uncommitted={uncommitted} unseen={unseenCount} />
       </div>
       {mode === "agent" ? (
         <SessionList {...agent} />
@@ -319,7 +326,7 @@ export default function Sidebar({
                     (f.ignored ? " - ignored" : !letter ? "" : code ? ` - ${what} in this diff` : ` - ${what}${f.generated ? " (generated)" : ""}`)
                   }
                 >
-                  <span className="slot" />
+                  <FileIcon path={f.path} size={12} className="slot" />
                   <span className="name">
                     {LRM}
                     {node.name}
@@ -329,8 +336,8 @@ export default function Sidebar({
                   {seen && <IconCheck size={12} className="seen-check" />}
                   {!code && (
                     <span className="counts">
-                      <span className="add">+{f.additions}</span>
-                      <span className="del">-{f.deletions}</span>
+                      {f.additions > 0 && <span className="add">+{f.additions}</span>}
+                      {f.deletions > 0 && <span className="del">-{f.deletions}</span>}
                     </span>
                   )}
                   {letter && <span className="st-letter">{letter}</span>}
@@ -352,9 +359,10 @@ export default function Sidebar({
                 <span className="del">-{totals.del}</span>
                 <span className="spacer" />
                 <span className="dim">
-                  {files.filter((f) => viewed.has(f.path)).length}/{files.length} viewed
+                  {seenCount}/{files.length} viewed
                 </span>
                 <ResetButton onReset={onReset} />
+                <span className="review-progress" style={{ "--done": files.length ? seenCount / files.length : 0 }} />
               </>
             )}
           </div>

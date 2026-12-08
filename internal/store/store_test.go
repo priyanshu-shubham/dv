@@ -97,6 +97,20 @@ func TestViewedMarks(t *testing.T) {
 	}
 }
 
+func TestOpeningASettledSessionUnsettlesIt(t *testing.T) {
+	s, _ := OpenSessions(t.TempDir())
+	s.SetSettled("a", true)
+	s.SetSettled("b", true)
+	s.Set("a", true)
+	if got := s.SettledIDs(); !slices.Equal(got, []string{"b"}) {
+		t.Fatalf("settled after opening a: %v", got)
+	}
+	s.Set("a", false)
+	if got := s.SettledIDs(); !slices.Equal(got, []string{"b"}) {
+		t.Fatalf("closing a settled it again: %v", got)
+	}
+}
+
 func TestSessionsOpenMostRecentFirstAndSurviveReopening(t *testing.T) {
 	root := t.TempDir()
 	s, _ := OpenSessions(root)

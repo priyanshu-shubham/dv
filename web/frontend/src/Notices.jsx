@@ -258,6 +258,56 @@ export function useOpenIn(folders) {
   return [all.filter((a) => !closing.has(key(a))), close];
 }
 
+// useUnseen is the sessions that finished a turn while another was on screen,
+// until opened. Kept for every folder on the hub at once, as a session can be
+// opened from another's list; read afresh on each change, as other tabs write it.
+const UNSEEN_KEY = "dv:unseen";
+const readUnseen = () => {
+  try {
+    return JSON.parse(localStorage.getItem(UNSEEN_KEY)) || [];
+  } catch {
+    return [];
+  }
+};
+
+export function useUnseen(activity, elsewhere, onScreen) {
+  const [unseen, setUnseen] = useState(readUnseen);
+  const change = (f) => {
+    const next = f(readUnseen());
+    localStorage.setItem(UNSEEN_KEY, JSON.stringify(next.slice(-100)));
+    setUnseen(next);
+  };
+  useEffect(() => {
+    const on = (e) => e.key === UNSEEN_KEY && setUnseen(readUnseen());
+    addEventListener("storage", on);
+    return () => removeEventListener("storage", on);
+  }, []);
+  // A turn's end is seen as busy going false between two looks; a terminal's
+  // own is not dv's to flag, its reader is there.
+  const busy = useRef(new Map());
+  useEffect(() => {
+    const ended = [];
+    for (const s of [activity, ...(elsewhere || []).map((f) => f.sessions)].flat()) {
+      if (!s) continue;
+      if (busy.current.get(s.id) && !s.busy && s.running !== "terminal" && s.id !== onScreen) ended.push(s.id);
+      busy.current.set(s.id, !!s.busy);
+    }
+    if (ended.length) change((u) => [...u.filter((id) => !ended.includes(id)), ...ended]);
+  }, [activity, elsewhere]);
+  useEffect(() => {
+    if (onScreen && unseen.includes(onScreen)) change((u) => u.filter((id) => id !== onScreen));
+  }, [onScreen, unseen]);
+  return useMemo(() => new Set(unseen), [unseen]);
+}
+
+// FolderBadge is a folder's sessions as a session card's badge says one's:
+// waiting on you, then at work, then a finish not yet seen.
+export function FolderBadge({ open, unseen }) {
+  if (open?.waiting) return <span className="session-badge asking">{open.waiting > 1 ? `${open.waiting} need you` : "Needs you"}</span>;
+  if (open?.working) return <span className="session-badge busy">{open.working > 1 ? `${open.working} working` : "Working"}</span>;
+  return unseen ? <span className="session-unseen" title="A session here finished since you last looked" /> : null;
+}
+
 // useAppBadge puts n on an installed dv's icon - in the taskbar, the dock, a
 // phone's launcher - and takes it off at none. A browser tab has none to mark.
 export function useAppBadge(n) {

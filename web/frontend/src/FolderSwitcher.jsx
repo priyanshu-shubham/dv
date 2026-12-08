@@ -2,9 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api.js";
 import { boot, slug } from "./boot.js";
 import { IconBranch, IconSearch } from "./icons.jsx";
-import { say } from "./Notices.jsx";
+import { FolderBadge, say } from "./Notices.jsx";
 import { markMatches, Modal, usePaletteNav } from "./Overlays.jsx";
-import { cx, isMac, isTyping, LRM, workingLabel } from "./util.js";
+import { cx, isMac, isTyping, LRM } from "./util.js";
 
 const RECENT = "dv:hubRecent";
 
@@ -94,9 +94,9 @@ function goTo(f) {
   else if (f.slug !== slug) location.href = `/${f.slug}/`;
 }
 
-function FolderRow({ hit: { f, name, place }, on, onPick, onHover }) {
-  const state =
-    f.slug === slug ? "this one" : f.open?.waiting ? "waiting on you" : f.open?.working ? workingLabel(f.open) : f.elsewhere ? "open in another dv" : "";
+function FolderRow({ hit: { f, name, place }, on, unseen, onPick, onHover }) {
+  const here = f.slug === slug;
+  const state = here ? "this one" : f.elsewhere ? "open in another dv" : "";
   return (
     <button className={cx("palette-row", "folder-hit", on && "on", f.slug === slug && "here")} onMouseMove={onHover} onClick={onPick}>
       <span className={cx("session-dot", f.open && "live-dv", f.elsewhere && "live-terminal", f.open?.working && "busy", f.open?.waiting && "asking")} />
@@ -107,7 +107,8 @@ function FolderRow({ hit: { f, name, place }, on, onPick, onHover }) {
           {f.branch}
         </span>
       )}
-      {state &&<span className={cx("why", f.open?.waiting && "session-asking")}>{state}</span>}
+      {!here && <FolderBadge open={f.open} unseen={unseen} />}
+      {state && <span className="why">{state}</span>}
       <span className="spacer" />
       <span className="dim loc" dangerouslySetInnerHTML={{ __html: LRM + markMatches(f.place, place) }} />
     </button>
@@ -115,7 +116,7 @@ function FolderRow({ hit: { f, name, place }, on, onPick, onHover }) {
 }
 
 // FindFolder searches every folder on the hub, open or not, by name or place.
-function FindFolder({ folders, onClose }) {
+function FindFolder({ folders, unseenIn, onClose }) {
   const [q, setQ] = useState("");
   const hits = useMemo(() => findFolders(folders, q), [folders, q]);
   const pick = (i) => {
@@ -132,7 +133,7 @@ function FindFolder({ folders, onClose }) {
       </div>
       <div className="palette-list" ref={listRef}>
         {hits.map((h, i) => (
-          <FolderRow key={h.f.slug} hit={h} on={i === sel} onHover={() => setSel(i)} onPick={() => pick(i)} />
+          <FolderRow key={h.f.slug} hit={h} on={i === sel} unseen={unseenIn?.has(h.f.slug)} onHover={() => setSel(i)} onPick={() => pick(i)} />
         ))}
         {hits.length === 0 && <div className="empty">No folders match.</div>}
       </div>
@@ -157,7 +158,7 @@ function FindFolder({ folders, onClose }) {
 // while it is up, so neither selects text in a box.
 // Past the last open folder is a search of all of them, which a tap of Up
 // lands on; with no other folder open, the keys go straight to it.
-export default function FolderSwitcher({ mode }) {
+export default function FolderSwitcher({ mode, unseenIn }) {
   const [shown, setShown] = useState(null); // { list, all, at }
   const [finding, setFinding] = useState(null); // every other folder on the hub
   const run = useRef(null); // { hold, at, list, all, released }: the switch under way
@@ -249,7 +250,7 @@ export default function FolderSwitcher({ mode }) {
     };
   }, [mode, finding]);
 
-  if (finding) return <FindFolder folders={finding} onClose={() => setFinding(null)} />;
+  if (finding) return <FindFolder folders={finding} unseenIn={unseenIn} onClose={() => setFinding(null)} />;
   if (!shown) return null;
   const close = () => {
     run.current = null;
@@ -263,6 +264,7 @@ export default function FolderSwitcher({ mode }) {
             key={f.slug}
             hit={{ f }}
             on={i === shown.at}
+            unseen={unseenIn?.has(f.slug)}
             onPick={() => {
               close();
               goTo(f);

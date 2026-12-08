@@ -11,6 +11,7 @@ import { AttachButton, ThreadList, Composer } from "./Threads.jsx";
 import { api } from "./api.js";
 import { asMedia, MarkdownDocument, MediaCompare, previewKind, PreviewToggle, SvgPreview } from "./Preview.jsx";
 import { IconCheck, IconChevron, IconChevronDown, IconComment, IconFile, IconSplit, IconUndo, IconX } from "./icons.jsx";
+import { FileIcon } from "./fileicons.jsx";
 import { codeRowHeight } from "./appearance.js";
 
 // One file's worth of diff. The parent mounts these lazily: `fd` arrives only
@@ -78,13 +79,14 @@ function FileDiff({
       data-path={entry.path}
       data-pending={pending || undefined}
     >
-      <header className="file-head">
+      <header className="file-head icon-tools">
         <button className="file-collapse" onClick={() => onToggleCollapse(entry.path)} title={collapsed ? "Expand" : "Collapse"}>
           {collapsed ? <IconChevron /> : <IconChevronDown />}
         </button>
         <span className={cx("badge", "st-" + statusLetter(entry))} title={entry.untracked ? "untracked" : statusLabel[entry.status]}>
           {statusLetter(entry)}
         </span>
+        <FileIcon path={entry.path} />
         <h3 className="file-path copy-path" title={`Copy the path, ${entry.path}`} onClick={copy}>
           <span className="dir">
             {LRM}
@@ -111,8 +113,8 @@ function FileDiff({
         )}
         {!media && (
           <span className="stat">
-            <span className="add">+{entry.additions}</span>
-            <span className="del">-{entry.deletions}</span>
+            {entry.additions > 0 && <span className="add">+{entry.additions}</span>}
+            {entry.deletions > 0 && <span className="del">-{entry.deletions}</span>}
             <ChangeBlocks add={entry.additions} del={entry.deletions} />
           </span>
         )}

@@ -25,6 +25,7 @@ type sessionsDoc struct {
 	Open      []string            `json:"open"`                // most recently opened first
 	Temporary []string            `json:"temporary,omitempty"` // left out of the list once closed
 	Kept      []string            `json:"kept,omitempty"`      // never stopped for being idle, and started with dv
+	Settled   []string            `json:"settled,omitempty"`   // put away by the user until next opened
 	Asks      []string            `json:"asks,omitempty"`      // the review's Ask panel's, never listed
 	Rewinds   map[string]Rewind   `json:"rewinds,omitempty"`
 	Switches  map[string][]Switch `json:"switches,omitempty"`
@@ -155,6 +156,19 @@ func (s *Sessions) KeptIDs() []string {
 // SetKept marks a session kept running or not.
 func (s *Sessions) SetKept(id string, on bool) error {
 	return s.mark(&s.doc.Kept, id, on)
+}
+
+// SettledIDs lists the sessions the user settled.
+func (s *Sessions) SettledIDs() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sync()
+	return slices.Clone(s.doc.Settled)
+}
+
+// SetSettled marks a session settled or not.
+func (s *Sessions) SetSettled(id string, on bool) error {
+	return s.mark(&s.doc.Settled, id, on)
 }
 
 // AskIDs lists the sessions the Ask panel started.
@@ -420,6 +434,8 @@ func (s *Sessions) Set(id string, open bool) (bool, error) {
 	switch {
 	case open && i < 0:
 		s.doc.Open = slices.Insert(s.doc.Open, 0, id)
+		// Opened again, it is being worked on: no longer put away.
+		s.doc.Settled = slices.DeleteFunc(s.doc.Settled, func(x string) bool { return x == id })
 	case !open && i >= 0:
 		s.doc.Open = slices.Delete(s.doc.Open, i, i+1)
 	default:

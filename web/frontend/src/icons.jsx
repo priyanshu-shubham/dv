@@ -1,5 +1,7 @@
 // Inline icons — a handful of 16px glyphs, kept here so the bundle carries no
 // icon font or sprite sheet.
+// The stroke thickens as an icon shrinks, so a line never draws much under
+// 1.3px: at 12px a 16px glyph's 1.5 would be a faint 1.1px.
 const svg = (path, props = {}) => (p) => (
   <svg
     viewBox={props.viewBox || "0 0 16 16"}
@@ -8,7 +10,9 @@ const svg = (path, props = {}) => (p) => (
     fill={props.fill || "currentColor"}
     aria-hidden="true"
     className={p.className}
-    {...(props.stroke ? { stroke: "currentColor", fill: "none", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round" } : {})}
+    {...(props.stroke
+      ? { stroke: "currentColor", fill: "none", strokeWidth: Math.max(1.5, 21 / (p.size || 16)), strokeLinecap: "round", strokeLinejoin: "round" }
+      : {})}
   >
     {path}
   </svg>
@@ -19,15 +23,22 @@ export const IconChevronDown = svg(<path d="M4 6l4 4 4-4" />, { stroke: true });
 export const IconChevronUp = svg(<path d="M4 10l4-4 4 4" />, { stroke: true });
 export const IconBack = svg(<path d="M13 8H3.5M7 3.5L3 8l4 4.5" />, { stroke: true });
 export const IconForward = svg(<path d="M3 8h9.5M9 3.5L13 8l-4 4.5" />, { stroke: true });
-export const IconFile = svg(<path d="M3 1.5h6L13 5.5v9H3z M9 1.5V6h4" />, { stroke: true });
-export const IconEye = svg(<><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" /><circle cx="8" cy="8" r="2" /></>, { stroke: true });
-export const IconComment =svg(<path d="M2 3.5h12v8H8l-3.5 3v-3H2z" />, { stroke: true });
-export const IconAsk = svg(<path d="M2 2.5h12v9H8.5L5 14.5v-3H2z M6.3 5.7a1.7 1.7 0 1 1 2.4 1.55c-.45.25-.7.55-.7 1.05 M8 9.9v.01" />, { stroke: true });
+export const FILE_PATH = "M9.5 1.5h-5A1.5 1.5 0 0 0 3 3v10a1.5 1.5 0 0 0 1.5 1.5h7A1.5 1.5 0 0 0 13 13V5zM9.5 1.5V4a1 1 0 0 0 1 1H13";
+export const IconFile = svg(<path d={FILE_PATH} />, { stroke: true });
+export const IconImage = svg(<><rect x="2" y="2.5" width="12" height="11" rx="2" /><circle cx="5.75" cy="6" r="1.1" /><path d="M14 10.5l-3.3-3.3L4 13.5" /></>, { stroke: true });
+export const IconEye =svg(<><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" /><circle cx="8" cy="8" r="2" /></>, { stroke: true });
+// Tall enough that Ask's question mark keeps a clear gap from the edges and
+// its dot, at the stroke a 12px icon draws with.
+export const IconComment = svg(<path d="M1.5 15V3.5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2V11a2 2 0 0 1-2 2H4z" />, { stroke: true });
+export const IconAsk = svg(
+  <path d="M1.5 15V3.5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2V11a2 2 0 0 1-2 2H4zM6.65 5.45a1.35 1.35 0 1 1 1.95 1.2c-.38.2-.6.5-.6.9v.25M8 10.4v.01" />,
+  { stroke: true },
+);
 export const IconNewSession = svg(
   <path d="M8 2.5c3.31 0 6 2.24 6 5s-2.69 5-6 5a6.9 6.9 0 0 1-2.2-.35L2.5 13.5l.85-2.55A4.6 4.6 0 0 1 2 7.5c0-2.76 2.69-5 6-5z M8 5.5v4M6 7.5h4" />,
   { stroke: true },
 );
-export const IconCopy = svg(<><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 3.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1" /></>, { stroke: true });
+export const IconCopy = svg(<><rect x="6" y="6" width="7.5" height="7.5" rx="1.5" /><path d="M10.5 3.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1" /></>, { stroke: true });
 export const IconLock = svg(<><rect x="3.5" y="7" width="9" height="6.5" rx="1.5" /><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" /></>, { stroke: true });
 export const IconReply = svg(<path d="M6.5 4L3 7.5 6.5 11M3 7.5h6.5A3.5 3.5 0 0 1 13 11v1.5" />, { stroke: true });
 export const IconSettings = svg(<><path d="M2.5 4.5h6.5M13 4.5h.5M2.5 11.5h.5M7 11.5h6.5" /><circle cx="11" cy="4.5" r="2" /><circle cx="5" cy="11.5" r="2" /></>, { stroke: true });
@@ -35,7 +46,7 @@ export const IconTemporary =svg(<circle cx="8" cy="8" r="5.5" strokeDasharray="2
 export const IconSearch = svg(<><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5L14 14" /></>, { stroke: true });
 export const IconSymbol = svg(<path d="M5.5 2.5L2 8l3.5 5.5M10.5 2.5L14 8l-3.5 5.5" />, { stroke: true });
 export const IconCheck = svg(<path d="M3 8.5l3.5 3.5L13 4.5" />, { stroke: true });
-export const IconRefresh = svg(<path d="M13.5 8a5.5 5.5 0 1 1-1.7-4M13.5 2v3.5H10" />, { stroke: true });
+export const IconRefresh = svg(<path d="M14 8a6 6 0 1 1-6-6c1.68 0 3.29.67 4.5 1.83L14 5.3M14 2v3.3h-3.3" />, { stroke: true });
 export const IconGauge = svg(<path d="M2.5 11.5a5.5 5.5 0 1 1 11 0M8 11.5l2.5-3.5" />, { stroke: true });
 export const IconX = svg(<path d="M4 4l8 8M12 4l-8 8" />, { stroke: true });
 export const IconGrip = svg(
@@ -48,7 +59,10 @@ export const IconGrip = svg(
     <circle cx="10" cy="12" r="1.1" />
   </>,
 );
-export const IconTrash =svg(<path d="M2.5 4.5h11M6 4.5v-2h4v2M4 4.5l.7 9h6.6l.7-9M6.7 7v4M9.3 7v4" />, { stroke: true });
+export const IconTrash = svg(
+  <path d="M2 4.5h12M6 4.5V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5M3.5 4.5l.6 8.6a1.5 1.5 0 0 0 1.5 1.4h4.8a1.5 1.5 0 0 0 1.5-1.4l.6-8.6M6.7 7.2v4.3M9.3 7.2v4.3" />,
+  { stroke: true },
+);
 export const IconPlus = svg(<path d="M8 3.5v9M3.5 8h9" />, { stroke: true });
 export const IconMinus = svg(<path d="M3.5 8h9" />, { stroke: true });
 export const IconExpand = svg(<path d="M5 6.5L8 3.5l3 3M5 9.5l3 3 3-3" />, { stroke: true });
@@ -57,17 +71,19 @@ export const IconFullScreen = svg(<path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5L
 export const IconShrink =svg(<path d="M13.5 6.5h-4v-4M2.5 9.5h4v4M9.5 6.5l4-4M6.5 9.5l-4 4" />, { stroke: true });
 export const IconOpenOut =svg(<path d="M9.5 2.5h4v4M13.5 2.5L8 8M11.5 9.5v4h-9v-9h4" />, { stroke: true });
 export const IconCollapse = svg(<path d="M5 3.5l3 3 3-3M5 12.5l3-3 3 3" />, { stroke: true });
+// A finished turn's steps, each a line.
+export const IconSteps = svg(<path d="M3 4h.01M3 8h.01M3 12h.01M6.5 4h6.5M6.5 8h6.5M6.5 12h6.5" />, { stroke: true });
 export const IconFilter = svg(<path d="M2.5 3h11L9.2 8.3V13l-2.4-1.2V8.3z" />, { stroke: true });
 // A side panel, its arrow folding it to the right edge, or opening it back out.
-export const IconPanelFold = svg(<><rect x="1.5" y="2.5" width="13" height="11" rx="1.5" /><path d="M10 2.5v11M4.5 8h3M6 6.5L7.5 8 6 9.5" /></>, { stroke: true });
-export const IconPanelOpen = svg(<><rect x="1.5" y="2.5" width="13" height="11" rx="1.5" /><path d="M10 2.5v11M7.5 8h-3M6 6.5L4.5 8 6 9.5" /></>, { stroke: true });
-export const IconSplit =svg(<><rect x="2" y="3" width="12" height="10" rx="1" /><path d="M8 3v10" /></>, { stroke: true });
-export const IconUnified = svg(<><rect x="2" y="3" width="12" height="10" rx="1" /><path d="M2 8h12" /></>, { stroke: true });
+export const IconPanelFold = svg(<><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="M10 2.5v11M5 6l2 2-2 2" /></>, { stroke: true });
+export const IconPanelOpen = svg(<><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="M10 2.5v11M7 6L5 8l2 2" /></>, { stroke: true });
+export const IconSplit = svg(<><rect x="2" y="2.5" width="12" height="11" rx="2" /><path d="M8 2.5v11" /></>, { stroke: true });
+export const IconUnified = svg(<><rect x="2" y="2.5" width="12" height="11" rx="2" /><path d="M2 8h12" /></>, { stroke: true });
 export const IconPalette = svg(
-  <><path d="M8 1.5a6.5 6.5 0 1 0 0 13c1 0 1.5-.6 1.5-1.4 0-1.1-1-1.4-1-2.3 0-.8.6-1.3 1.4-1.3h1.6a3 3 0 0 0 3-3C14.5 3.9 11.6 1.5 8 1.5z" /><circle cx="4.8" cy="7.5" r=".6" /><circle cx="6.8" cy="4.6" r=".6" /><circle cx="10.2" cy="4.8" r=".6" /></>,
+  <><path d="M8 1.5a6.5 6.5 0 1 0 0 13c1 0 1.5-.6 1.5-1.4 0-1.1-1-1.4-1-2.3 0-.8.6-1.3 1.4-1.3h1.6a3 3 0 0 0 3-3C14.5 3.9 11.6 1.5 8 1.5z" /><g fill="currentColor" stroke="none"><circle cx="4.8" cy="7.5" r=".9" /><circle cx="6.8" cy="4.6" r=".9" /><circle cx="10.2" cy="4.8" r=".9" /></g></>,
   { stroke: true },
 );
-export const IconServer = svg(<><rect x="2" y="2.5" width="12" height="4.5" rx="1.2" /><rect x="2" y="9" width="12" height="4.5" rx="1.2" /><path d="M4.5 4.75h.01M4.5 11.25h.01" /></>, { stroke: true });
+export const IconServer = svg(<><rect x="2" y="1.5" width="12" height="5" rx="1.5" /><rect x="2" y="9.5" width="12" height="5" rx="1.5" /><path d="M4.75 4h.01M4.75 12h.01" /></>, { stroke: true });
 export const IconLayers = svg(<path d="M8 2L1.75 5.25 8 8.5l6.25-3.25zM1.75 8.25L8 11.5l6.25-3.25M1.75 11.25L8 14.5l6.25-3.25" />, { stroke: true });
 export const IconDownload = svg(<path d="M8 2v8.5M4.5 7L8 10.5 11.5 7M2.5 13.5h11" />, { stroke: true });
 export const IconBranch = svg(<><circle cx="4" cy="3.5" r="1.8" /><circle cx="4" cy="12.5" r="1.8" /><circle cx="12" cy="6" r="1.8" /><path d="M4 5.3v5.4M12 7.8c0 2-1.5 2.9-4 3.2" /></>, { stroke: true });
@@ -75,21 +91,29 @@ export const IconCommit = svg(<><circle cx="8" cy="8" r="2.75" /><path d="M1.5 8
 export const IconDots = svg(<><circle cx="3.5" cy="8" r="1.2" /><circle cx="8" cy="8" r="1.2" /><circle cx="12.5" cy="8" r="1.2" /></>);
 export const IconMoon = svg(<path d="M13 9.5A5.5 5.5 0 0 1 6.5 3a5.5 5.5 0 1 0 6.5 6.5z" />, { stroke: true });
 export const IconSun = svg(<><circle cx="8" cy="8" r="3" /><path d="M8 1v1.5M8 13.5V15M1 8h1.5M13.5 8H15M3 3l1 1M12 12l1 1M13 3l-1 1M4 12l-1 1" /></>, { stroke: true });
-export const IconSpark = svg(<path d="M8 1.5l1.5 4L13.5 7 9.5 8.5 8 12.5 6.5 8.5 2.5 7l4-1.5zM12.5 11l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" />);
+export const IconSpark = svg(<path d="M6.5 4c.5 3.2 1.8 4.5 5 5-3.2.5-4.5 1.8-5 5-.5-3.2-1.8-4.5-5-5 3.2-.5 4.5-1.8 5-5zM12.75 1.5v3.5M11 3.25h3.5" />, { stroke: true });
 export const IconBolt = svg(<path d="M9 1.5L3.5 9H8l-1 5.5L12.5 7H8z" />, { stroke: true });
-export const IconKeyboard = svg(<><rect x="1.5" y="4" width="13" height="8" rx="1.5" /><path d="M4.5 7h.01M7 7h.01M9.5 7h.01M12 7h.01M5 9.5h6" /></>, { stroke: true });
-export const IconWrap = svg(<path d="M3 4h9a2 2 0 0 1 0 4H6M8 6l-2 2 2 2M3 12h6" />, { stroke: true });
-export const IconChat = svg(<path d="M2.5 3.5h11v7.5H7l-3 2.5V11H2.5z" />, { stroke: true });
+export const IconKeyboard = svg(<><rect x="1.5" y="3.5" width="13" height="9" rx="2" /><path d="M4.5 7h.01M7 7h.01M9.5 7h.01M12 7h.01M5 9.5h6" /></>, { stroke: true });
+export const IconWrap = svg(<path d="M3 4h9a2 2 0 0 1 0 4H6M8 6l-2 2 2 2M3 12.5h4" />, { stroke: true });
+// Two bubbles, a conversation, where Comment is one remark.
+export const IconChat = svg(
+  <path d="M1.5 10.5V4a1.5 1.5 0 0 1 1.5-1.5h6A1.5 1.5 0 0 1 10.5 4v3A1.5 1.5 0 0 1 9 8.5H3.5zM5 11.5A1.5 1.5 0 0 0 6.5 13H12.5l2 1.5v-7A1.5 1.5 0 0 0 13 6" />,
+  { stroke: true },
+);
 export const IconPin =svg(<path d="M6 2h4M7 2v4.5L4.5 9h7L9 6.5V2M8 9v5" />, { stroke: true });
 export const IconArrowUp = svg(<path d="M8 13V3.5M3.5 8L8 3.5 12.5 8" />, { stroke: true });
 export const IconArrowDown = svg(<path d="M8 3v9.5M3.5 8L8 12.5 12.5 8" />, { stroke: true });
-export const IconStop = svg(<rect x="4" y="4" width="8" height="8" rx="1.5" />);
-export const IconUndo = svg(<path d="M2.5 8a5.5 5.5 0 1 0 1.7-4M2.5 2v3.5H6" />, { stroke: true });
-// A spiral-bound notepad: a page of one's own, not a file's.
-export const IconPad = svg(<><rect x="3" y="3.5" width="10" height="11" rx="1.5" /><path d="M5.5 1.75v3.5M8 1.75v3.5M10.5 1.75v3.5M5.5 8.5h5M5.5 11.25h3.5" /></>, { stroke: true });
+export const IconStop = svg(<rect x="3.5" y="3.5" width="9" height="9" rx="2" />, { stroke: true });
+export const IconUndo = svg(<path d="M2 8a6 6 0 1 0 6-6c-1.68 0-3.29.67-4.5 1.83L2 5.3M2 2v3.3h3.3" />, { stroke: true });
+// A sticky note: a page of one's own, not a file's. Its turned corner keeps
+// it from reading as a calendar, as a spiral-bound pad did.
+export const IconPad = svg(
+  <path d="M14 10.5L10.5 14h-7A1.5 1.5 0 0 1 2 12.5v-9A1.5 1.5 0 0 1 3.5 2h9A1.5 1.5 0 0 1 14 3.5zM14 10.5h-2.5a1 1 0 0 0-1 1V14M5 5.5h6M5 8h4" />,
+  { stroke: true },
+);
 export const IconEdit = svg(<path d="M10.5 3l2.5 2.5L6 12.5H3.5V10zM9 4.5L11.5 7" />, { stroke: true });
-export const IconShell = svg(<><rect x="1.5" y="2.5" width="13" height="11" rx="1.5" /><path d="M4.5 6l2 2-2 2M8 10.5h3.5" /></>, { stroke: true });
-export const IconBell = svg(<path d="M4 11.5V7a4 4 0 0 1 8 0v4.5l1.2 1.2H2.8zM6.5 14.2a1.6 1.6 0 0 0 3 0" />, { stroke: true });
+export const IconShell = svg(<path d="M2.5 3.5L7 8l-4.5 4.5M8.5 12.5h5" />, { stroke: true });
+export const IconBell = svg(<path d="M4 10.3V7a4 4 0 0 1 8 0v3.3l1.2 1.2H2.8zM6.7 14a1.5 1.5 0 0 0 2.6 0" />, { stroke: true });
 
 // The agents' own marks, from simple-icons (CC0): Claude's, and OpenAI's for Codex.
 export const IconClaude = svg(

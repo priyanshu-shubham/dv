@@ -19,7 +19,7 @@ import BoardView, {
   CommitRange, commitRev, Guide, GuideStep, pickOf, readRange, ReviewsSettings, stepAim, stepPlaces, stretchOf, UNCOMMITTED, useBoard, useCommitRange, useGuideMarks, useTicketGuide, worktreeAt,
 } from "./Board.jsx";
 import AgentPrompt, { useAgentEvents } from "./AgentPrompt.jsx";
-import { Notices, say, useAppBadge, useHubActivity, useNotices, waitingIn } from "./Notices.jsx";
+import { Notices, say, useAppBadge, useHubActivity, useNotices, useUnseen, waitingIn } from "./Notices.jsx";
 import { HeldSecrets, SecretHover } from "./Secrets.jsx";
 import { pushable, subscribe, usePush } from "./phone/push.js";
 import { AttachTarget } from "./Threads.jsx";
@@ -266,6 +266,8 @@ export default function App() {
   const { requests, sessions: activity } = useAgentEvents();
   const elsewhere = useHubActivity();
   useAppBadge(requests.length + waitingIn(elsewhere));
+  const unseen = useUnseen(activity, elsewhere, (phoneApp ? phoneSession : mode === "agent") ? agentId : "");
+  const unseenIn = useMemo(() => new Set((elsewhere || []).filter((f) => f.sessions?.some((s) => unseen.has(s.id))).map((f) => f.slug)), [elsewhere, unseen]);
   // Sessions dv runs that are at work, here or in the hub's other folders: a restart stops them.
   const working = [activity, ...(elsewhere || []).map((f) => f.sessions)].flat().filter((s) => s?.busy && s.running === "dv").length;
   // What the conversation on screen asks, it asks in place: the Agent view's, and the Ask panel's.
@@ -1414,6 +1416,18 @@ export default function App() {
     [pushOverlay, openCode, showCodeAt],
   );
 
+  // reviewFile takes a file an agent changed to where changes are reviewed: in
+  // Diff, at the file, while the diff holds it; else to the file itself. The
+  // jump waits for Diff to be drawn, which the switch only asks for.
+  const reviewFile = useCallback(
+    (path) => {
+      if (!diffRef.current?.files.some((f) => f.path === path)) return goTo(path);
+      switchMode("diff");
+      requestAnimationFrame(() => requestAnimationFrame(() => jumpToFile(path)));
+    },
+    [goTo, switchMode, jumpToFile],
+  );
+
   // A path in what an agent or a comment says opens where a jump does. The
   // files it can name are the repository's, read once as the page opens, or
   // as Files lists them, with the diff's, which are always current.
@@ -1621,6 +1635,20 @@ export default function App() {
     [agent.sessions, agentId, setAgentId, loadSessions],
   );
 
+  const settleSession = useCallback(
+    async (id, on) => {
+      const row = agent.sessions.find((x) => x.id === id);
+      if (on && row?.running === "dv" && row.busy && !confirm("Claude is still working in this session. Stop it and settle it?")) return;
+      try {
+        await api.agentSettled(id, on);
+      } catch (e) {
+        return say(on ? "Could not settle the session" : "Could not bring it back", e.message);
+      }
+      loadSessions();
+    },
+    [agent.sessions, loadSessions],
+  );
+
   const pr = usePR(meta?.head?.branch, meta?.remote);
   // The branch is measured from its pull request's base once the server has
   // heard of one, which can be after the diff first loaded.
@@ -1657,7 +1685,8 @@ export default function App() {
     {
       id: "new-session",
       name: "New session",
-      note: phoneApp ? "" : "In the Agent view · also Alt+N there",
+      note: phoneApp ? "" : "In the Agent view",
+      keys: !phoneApp && (isMac ? "⌥N" : "Alt+N"),
       run: () => {
         switchMode("agent");
         startSession();
@@ -1679,13 +1708,13 @@ export default function App() {
     ...[
       ["comments", "comments", "The comments in the review"],
       ["notes", "notes", "The repository's notes, shared by its worktrees"],
-      ["pad", "pad", `Your scratch pad, the same in every folder${phoneApp ? "" : " · also Alt+P"}`],
+      ["pad", "pad", "Your scratch pad, the same in every folder", !phoneApp && (isMac ? "⌥P" : "Alt+P")],
       // A phone has no room beside the code.
       !phoneApp && ["ask", "Ask", "Questions about the code, answered beside it"],
-    ].filter(Boolean).map(([tab, what, note]) => {
+    ].filter(Boolean).map(([tab, what, note, keys]) => {
       const shown = showComments && panelTab === tab;
       const open = () => (tab === "pad" ? openPad() : (setPanelTab(tab), showPanel(true)));
-      return { id: tab, name: `${shown ? "Close" : "Open"} ${what}`, note, run: () => (shown ? showPanel(false) : open()) };
+      return { id: tab, name: `${shown ? "Close" : "Open"} ${what}`, note, keys, run: () => (shown ? showPanel(false) : open()) };
     }),
     { id: "new-note", name: "New note", note: "For later, on the repository's list", run: () => (setPanelTab("notes"), setNewNote(true), showPanel(true)) },
     ...(comparing
@@ -1705,8 +1734,8 @@ export default function App() {
       run: () => openOverlay({ type: "review-pr" }),
     },
     meta?.git && meta.head?.sha && { id: "branch", name: "Switch branch", note: "Or make a new one · also the branch in the bar", run: () => openOverlay({ type: "branch" }) },
-    { id: "settings", name: "Open settings", note: phoneApp ? "" : "Also the , key", run: () => openOverlay({ type: "settings" }) },
-    !phoneApp && { id: "keys", name: "Keyboard shortcuts", note: "Also the ? key", run: () => openOverlay({ type: "help" }) },
+    { id: "settings", name: "Open settings", note: "", keys: !phoneApp && ",", run: () => openOverlay({ type: "settings" }) },
+    !phoneApp && { id: "keys", name: "Keyboard shortcuts", note: "", keys: "?", run: () => openOverlay({ type: "help" }) },
     {
       id: "monitor",
       name: "Server metrics and logs",
@@ -2632,6 +2661,7 @@ export default function App() {
     onThreadAction,
     onSymbol,
     onOpenFile: goTo,
+    onReview: reviewFile,
     requests,
     hooks: agent.hooks,
     onHooks: pickHooks,
@@ -2763,7 +2793,7 @@ export default function App() {
         />
       )}
 
-      {boot.base && <FolderSwitcher mode={mode} />}
+      {boot.base && <FolderSwitcher mode={mode} unseenIn={unseenIn} />}
       {overlay?.type === "files" && (
         <FilePalette
           initialQuery={overlay.query || ""}
@@ -2934,6 +2964,7 @@ export default function App() {
               agentVisited,
               requests,
               elsewhere,
+              unseen,
               notices,
               showSession,
               onSessionShown: setPhoneSession,
@@ -2941,6 +2972,7 @@ export default function App() {
               startSession,
               closeSession,
               removeSession,
+              settleSession,
               closeTask: meta?.task ? endTask : null,
               newWorktree,
               renameSession: (id, title) => api.agentRename(id, title).then(loadSessions, (e) => say("Could not rename the session", e.message)),
@@ -3047,6 +3079,7 @@ export default function App() {
             added: attachedLive,
             board: agent.board,
             asking: askingSessions,
+            unseen,
             elsewhere,
             repoRoot: meta?.repoRoot,
             onSelect: selectSession,
@@ -3055,6 +3088,7 @@ export default function App() {
             onNewTask: boot.base ? () => startTask().catch((e) => say("Could not start a task", e.message)) : null,
             onClose: closeSession,
             onRemove: removeSession,
+            onSettle: settleSession,
             onRename: (id, title) => api.agentRename(id, title).then(loadSessions, (e) => say("Could not rename the session", e.message)),
           }}
           board={{ board, openId: ticketOpen, onOpen: setTicketOpen, usage: planUsage }}

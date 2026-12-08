@@ -125,7 +125,7 @@ func PageAppearance(theme string, settings json.RawMessage) string {
 	}
 	json.Unmarshal(settings, &s)
 	if unpicked(theme, settings) {
-		theme, s.Corners, s.Glass, s.Glow, s.Changes, s.UIFont = "obsidian", "round", true, "soft", "gutter", "inter"
+		theme, s.Corners, s.Glass, s.Glow, s.Changes, s.UIFont, s.CodeFont = "obsidian", "round", true, "soft", "light", "inter", "commit"
 	}
 	var b strings.Builder
 	attr := func(name, v string) {
@@ -134,7 +134,7 @@ func PageAppearance(theme string, settings json.RawMessage) string {
 		}
 	}
 	attr("theme", theme)
-	attr("code", cmp.Or(s.CodeColors, "github"))
+	attr("code", cmp.Or(s.CodeColors, "dusk"))
 	attr("density", s.Density)
 	attr("corners", s.Corners)
 	attr("changes", s.Changes)

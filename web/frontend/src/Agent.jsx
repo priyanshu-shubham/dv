@@ -22,6 +22,7 @@ import {
   agentName,
   attr,
   byLastSent,
+  splitSettled,
   inOrder,
   modelSource,
   useReorder,
@@ -51,7 +52,7 @@ import {
 import { readPref, setPref, usePref } from "./prefs.js";
 import { slug } from "./boot.js";
 import {
-  AgentIcon, IconArrowUp, IconAsk, IconBack, IconBolt, IconBranch, IconChat, IconChevron, IconCopy, IconEdit, IconChevronDown, IconChevronUp, IconFile, IconForward, IconGrip, IconLock, IconMaximize, IconNewSession, IconOpenOut, IconPin, IconPlus, IconReply, IconStop,
+  AgentIcon, IconArrowUp, IconAsk, IconBack, IconBolt, IconBranch, IconChat, IconCheck, IconChevron, IconCopy, IconSplit, IconSteps, IconEdit, IconChevronDown, IconChevronUp, IconFile, IconForward, IconGrip, IconLock, IconMaximize, IconNewSession, IconOpenOut, IconPin, IconPlus, IconReply, IconStop,
   IconTemporary,
   IconTrash,
   IconUndo, IconX,
@@ -60,6 +61,7 @@ import { AttachSheet, Composer as PhoneComposer, HoldSheet, JumpPad, JumpSheet, 
 import { useLongPress } from "./phone/Sheet.jsx";
 import { useBack } from "./phone/back.js";
 import { Icon as PhoneIcon } from "./phone/icons.jsx";
+import { FileIcon } from "./fileicons.jsx";
 import { Photo } from "./phone/Photo.jsx";
 
 const md = mathSyntax(inlineFiles(codeBlocks(linkPaths(new MarkdownIt({ html: false, linkify: true })))));
@@ -536,9 +538,8 @@ function ContextMeter({ context: { used, max, compact }, onCompact }) {
     <>
       <Bar pct={pct} tick={compact && (compact / max) * 100} />
       <span className="agent-context-tokens">
-        {tokens(used)} / {tokens(max)} ·
-      </span>{" "}
-      {Math.round(pct)}%
+        {tokens(used)} / {tokens(max)}
+      </span>
       {near && (
         <span className="agent-context-left">{left}% until auto-compact</span>
       )}
@@ -616,7 +617,7 @@ export function ModelsSettings({ models, onChanged }) {
 // to talk to it in. A session running in a terminal is followed, not talked to.
 export default function AgentView({
   id, session, agents, modes: allModes, root, view, contextLines, wrap, threads, attached,
-  onAttach, onDetach, onClearAttached, onRestoreAttached, onJump, onComment, onThreadAction, onSymbol, onOpenFile,
+  onAttach, onDetach, onClearAttached, onRestoreAttached, onJump, onComment, onThreadAction, onSymbol, onOpenFile, onReview,
   requests, hooks, onHooks, onSelect, onNew, onStart, onStartAdded, temporaryNew, onTemporaryNew, onClose, task = false, onChanged, reveal, boxFocus, offline, active = true,
   docked = false, startAs, sendNow, askPrompts, onEndAsk, onAskToAgent, phone = null, replies = false,
 }) {
@@ -934,6 +935,13 @@ export default function AgentView({
   // Up goes back through what was said here, as in the terminal.
   const history = useMemo(() => prompts.map(saidAs).filter((t) => t.trim()), [prompts]);
   const runs = useMemo(() => runsOf(items, !!live?.busy, running), [items, live?.busy, running]);
+  // Whether finished turns show their steps is the reader's mood for the
+  // repository, so it is kept for it, as last picked.
+  const [showSteps, setShowSteps] = usePersisted("showTurnSteps", false, { folder: true });
+  const folds = useMemo(() => (showSteps ? NO_FOLDS : foldsOf(items, !!live?.busy, byTool)), [showSteps, items, live?.busy, byTool]);
+  // Finished turns read folded; these are the ones opened, by turn.
+  const [openTurns, setOpenTurns] = useState(() => new Set());
+  const toggleTurn = useCallback((turn) => setOpenTurns((s) => (s.has(turn) ? new Set([...s].filter((t) => t !== turn)) : new Set(s).add(turn))), []);
   const pictures = usePictures(id, items, root);
   // What Claude left at work - agents, and commands in the background - over
   // the message box, each opening on what it is doing; peek is the call open.
@@ -1908,7 +1916,10 @@ export default function AgentView({
           value={draft}
           rows={blank ? 2 : 1}
           onScroll={(e) => mirrorRef.current && (mirrorRef.current.scrollTop = e.target.scrollTop)}
-          placeholder={busy ? `Add to what ${name} is doing` : blank ? (task ? `Ask ${name} anything` : `Ask ${name} to do something in this repository`) : `Reply to ${name}`}
+          placeholder={
+            (busy ? `Add to what ${name} is doing` : blank ? (task ? `Ask ${name} anything` : `Ask ${name} to do something in this repository`) : `Reply to ${name}`) +
+            " · / for commands, # for secrets"
+          }
           onChange={(e) => {
             setDraft(e.target.value);
           }}
@@ -2092,6 +2103,7 @@ export default function AgentView({
     prompts.length > 1 && { icon: "up", label: "Jump to a message", run: () => setSheet({ type: "jump" }) },
     !readOnly && (prompts.length > 0 || earlier) && { icon: "undo", label: "Rewind…", run: () => setRewinding({}) },
     full !== null && !readOnly && !lost && { icon: "compress", label: `Compact (${full}% full)`, run: compactNow },
+    { icon: "hunk", label: showSteps ? "Fold finished turns" : "Show every step", run: () => setShowSteps(!showSteps) },
     "-",
     !readOnly && { icon: "timer", label: temporary ? "Keep in the list" : "Make temporary", run: toggleTemporary },
     id && !readOnly && { icon: "pin", label: kept ? "Let it stop when idle" : "Keep running", run: toggleKept },
@@ -2213,6 +2225,7 @@ export default function AgentView({
   // A board ticket's agent works in the ticket's worktree, inside the
   // repository: a file it names is that worktree's copy, not this checkout's.
   const worktree = session?.cwd?.startsWith(root + "/.dv/worktrees/") ? session.cwd.slice(root.length + 1) + "/" : "";
+  const review = useMemo(() => onReview && ((p) => onReview(worktree + p)), [onReview, worktree]);
   const inWorktree = (e) => {
     const a = worktree && e.target.closest?.("a.path-link");
     if (!a?.dataset.path || !onOpenFile) return;
@@ -2293,6 +2306,20 @@ export default function AgentView({
             </span>
           )}
           <span className="spacer" />
+          {!docked && (
+            <button
+              className={cx("ghost", "agent-steps", showSteps && "on")}
+              aria-pressed={showSteps}
+              onClick={() => setShowSteps(!showSteps)}
+              title={
+                showSteps
+                  ? "Finished turns: every step. Click to fold all but their edits (every session here)"
+                  : "Finished turns: just their edits. Click to show every step too - reads, commands, thinking (every session here)"
+              }
+            >
+              <IconSteps size={14} />
+            </button>
+          )}
           {live?.context?.max > 0 && <ContextMeter context={live.context} onCompact={!readOnly && !lost ? compactNow : null} />}
           {live?.cost > 0 && <span className="dim agent-cost">${live.cost.toFixed(2)}</span>}
           {docked && (
@@ -2393,6 +2420,11 @@ export default function AgentView({
               onUndo={undoable(it.uuid) ? undoSent : undefined}
               run={runs.byFirst.get(it.key)}
               folded={runs.folded.has(it.key)}
+              fold={folds.roles.get(it.key)}
+              turn={folds.turns.get(folds.roles.get(it.key)?.turn)}
+              turnOpen={openTurns.has(folds.roles.get(it.key)?.turn)}
+              onToggleTurn={toggleTurn}
+              onReview={review}
               root={root}
               // As last heard, while dv is out of reach: the rows hold still instead.
               busy={!!live?.busy}
@@ -3036,7 +3068,27 @@ function withWorked(items, busy) {
   return out;
 }
 
+// Item is one item of the conversation, as its turn's fold has it: a folded
+// turn's steps stand back behind the first one's line, its edits staying in
+// sight. Still one child per item, a hidden one where there is nothing.
 const Item = memo(function Item(props) {
+  const { fold, turn, turnOpen, onToggleTurn } = props;
+  if (!fold) return itemBody(props);
+  // The head says how long the turn took, so its end need not.
+  if (fold.end) return <div hidden />;
+  const line = fold.head && <TurnFold turn={turn} open={turnOpen} onToggle={() => onToggleTurn(fold.turn)} />;
+  if (!turnOpen && !fold.keep) return line || <div hidden />;
+  return line ? (
+    <div className="agent-turn-steps">
+      {line}
+      {itemBody(props)}
+    </div>
+  ) : (
+    itemBody(props)
+  );
+});
+
+function itemBody(props) {
   const { item } = props;
   switch (item.kind) {
     case "worked":
@@ -3096,8 +3148,59 @@ const Item = memo(function Item(props) {
       );
   }
   return null;
-});
+}
 
+// FOLDED are what a finished turn did on the way to its answer: its calls,
+// its thinking, and the words between them. A question it asked and you
+// answered stays out, as does a call with comments on it.
+const FOLDED = new Set(["tool", "thinking", "text"]);
+
+// foldsOf finds each finished turn's steps, by item: the first's line folds
+// them all, and the turn's end - how long it worked - says what it changed.
+// The turn still going stays open, as does one with nothing to fold.
+const NO_FOLDS = { roles: new Map(), turns: new Map() };
+
+function foldsOf(items, busy, byTool) {
+  const roles = new Map();
+  const turns = new Map();
+  let key = null;
+  let members = [];
+  const close = () => {
+    if (!key) return;
+    const answer = members.findLast((it) => it.kind === "text");
+    // What it changed stays in sight, folded or not.
+    const steps = members.filter(
+      (it) => it !== answer && FOLDED.has(it.kind) && !it.result?.said && !it.result?.edited && !(it.toolId && byTool.get(it.toolId)?.length),
+    );
+    const end = members.findLast((it) => it.kind === "worked");
+    if (!steps.length || !end) return;
+    turns.set(key, { took: end.took, steps: steps.length });
+    // The fold's line goes where the turn's working starts, an edit's place included.
+    const first = members.find((it) => steps.includes(it) || it.result?.edited);
+    for (const it of steps) roles.set(it.key, { turn: key, head: it === first });
+    if (first?.result?.edited) roles.set(first.key, { turn: key, head: true, keep: true });
+    roles.set(end.key, { turn: key, end: true });
+  };
+  for (const it of items) {
+    if (it.turn) {
+      close();
+      [key, members] = [it.key, []];
+    } else if (key) members.push(it);
+  }
+  if (!busy) close();
+  return { roles, turns };
+}
+
+// TurnFold is a finished turn's working, folded to how long it took.
+function TurnFold({ turn, open, onToggle }) {
+  return (
+    <button className={cx("agent-turn-fold", open && "open")} onClick={onToggle} aria-expanded={open} title={open ? "Fold the steps away" : "Show each step"}>
+      <span>Worked for {duration(Math.max(turn.took || 0, 1000), true)}</span>
+      <span className="dim">{plural(turn.steps, "step")}</span>
+      <IconChevron size={11} className="twisty" />
+    </button>
+  );
+}
 
 // PeerMessage is what another session sent this one with SendMessage. It is
 // not what you said, so it keeps to the left, with who sent it.
@@ -3196,20 +3299,34 @@ function Prompt({ item, session, pictures, pending, queued, hint, canRewind, onR
           )}
         </div>
       )}
-      {canRewind && item.uuid && !pending && (
+      {((canRewind && item.uuid && !pending) || item.at) && (
         <span className="agent-rewind">
-          {onEdit && (
+          {item.at && (
+            <time className="agent-prompt-time" dateTime={item.at} title={new Date(item.at).toLocaleString()}>
+              {clockTime(item.at)}
+            </time>
+          )}
+          {canRewind && item.uuid && !pending && onEdit && (
             <button className="ghost" onClick={() => onEdit(item)} title="Edit: the conversation goes back to before this message, which comes back to change. Files changed since stay as they are.">
               <IconEdit size={12} />
             </button>
           )}
-          <button className="ghost" onClick={() => onRewind({ prompt: item })} title="Rewind to before this message (Esc Esc)">
-            <IconUndo size={12} />
-          </button>
+          {canRewind && item.uuid && !pending && (
+            <button className="ghost" onClick={() => onRewind({ prompt: item })} title="Rewind to before this message (Esc Esc)">
+              <IconUndo size={12} />
+            </button>
+          )}
         </span>
       )}
     </div>
   );
+}
+
+// clockTime is when a message was sent, by the clock; with its day once it isn't today's.
+function clockTime(at) {
+  const d = new Date(at);
+  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
 }
 
 // Refs is what went with a message, a chip each, one opened at a time. raw is
@@ -3948,6 +4065,7 @@ export function Shown({ file, root, streaming, onAttach }) {
   return (
     <div className={cx("file agent-shown-card", !big && "small")} data-path={file.path} ref={ref}>
       <header className="file-head">
+        <FileIcon path={file.path} />
         <h3 className="file-path" title={file.path}>
           <span className="name">{name}</span>
         </h3>
@@ -4372,7 +4490,7 @@ function Todos({ todos }) {
 // fetched when the card nears the screen, and commented on the way the diff
 // is. A comment here remembers the edit it was left on, and goes with the next
 // message unless taken out.
-function EditCard({ item, session, view, contextLines, wrap, threads, onAttach, onComment, onThreadAction, onSymbol, onOpenFile }) {
+function EditCard({ item, session, view, contextLines, wrap, threads, onAttach, onComment, onThreadAction, onSymbol, onOpenFile, onReview }) {
   const whose = "Claude's edit";
   const e = item.result.edited;
   const ref = useRef(null);
@@ -4381,6 +4499,7 @@ function EditCard({ item, session, view, contextLines, wrap, threads, onAttach, 
   const [selection, setSelection] = useState(null);
   const [composing, setComposing] = useState(null);
   const [, force] = useState(0);
+  const [collapsed, setCollapsed] = useState(false);
   const fd = state?.ed?.diff;
   // Only a whole file renders: with just the changed lines kept, it would not read.
   const [preview, setPreview] = useState(false);
@@ -4455,7 +4574,11 @@ function EditCard({ item, session, view, contextLines, wrap, threads, onAttach, 
   return (
     <div className="file agent-edit" id={"tool-" + item.toolId} ref={ref}>
       <header className="file-head">
+        <button className="file-collapse" onClick={() => setCollapsed(!collapsed)} title={collapsed ? "Show the change" : "Fold the change to its file"}>
+          {collapsed ? <IconChevron /> : <IconChevronDown />}
+        </button>
         <span className={cx("badge", e.created ? "st-A" : "st-M")}>{e.created ? "A" : "M"}</span>
+        <FileIcon path={e.path} />
         <h3 className="file-path copy-path" title={`Copy the path, ${e.path}`} onClick={copy}>
           <span className="dir">
             {LRM}
@@ -4474,10 +4597,16 @@ function EditCard({ item, session, view, contextLines, wrap, threads, onAttach, 
         <span className="spacer" />
         {threads.length > 0 && <span className="file-comments">{threads.length} comment{threads.length === 1 ? "" : "s"}</span>}
         <span className="stat">
-          <span className="add">+{e.adds}</span>
-          <span className="del">-{e.dels}</span>
+          {e.adds > 0 && <span className="add">+{e.adds}</span>}
+          {e.dels > 0 && <span className="del">-{e.dels}</span>}
         </span>
         {previewable && <PreviewToggle kind={kind} on={preview} onChange={setPreview} />}
+        {e.inRepo && onReview && (
+          <button className="view-file" onClick={() => onReview(e.path)} title="Review it in Diff, with the rest of what is uncommitted">
+            <IconSplit size={12} />
+            <span className="btn-label">Diff</span>
+          </button>
+        )}
         {e.inRepo && (
           <button className="view-file" onClick={() => onOpenFile(e.path, first ? first.ns + 1 : 1)} title="The whole file as it is now">
             <IconFile size={12} />
@@ -4485,7 +4614,7 @@ function EditCard({ item, session, view, contextLines, wrap, threads, onAttach, 
           </button>
         )}
       </header>
-      <div className={cx("file-body", wrap && "wrap")}>
+      <div className={cx("file-body", wrap && "wrap")} hidden={collapsed}>
         {!state && <div className="file-note loading">Loading...</div>}
         {state?.error && <div className="file-note error">{state.error}</div>}
         {previewable && preview && kind === "markdown" && (
@@ -4775,6 +4904,7 @@ export function SessionList({
   available,
   usage,
   asking,
+  unseen,
   elsewhere,
   repoRoot,
   activeId,
@@ -4786,12 +4916,14 @@ export function SessionList({
   onNewTask,
   onClose,
   onRemove,
+  onSettle,
   onRename,
 }) {
   const [filter, setFilter] = useState("");
   const [folded, setFolded] = usePersisted("sessionGroupsFolded", {});
-  const isFolded = (name) => !q && (folded[name] ?? name === "board");
-  const fold = (name) => setFolded((f) => ({ ...f, [name]: !(f[name] ?? name === "board") }));
+  const foldedFirst = (name) => name === "board" || name === "settled";
+  const isFolded = (name) => !q && (folded[name] ?? foldedFirst(name));
+  const fold = (name) => setFolded((f) => ({ ...f, [name]: !(f[name] ?? foldedFirst(name)) }));
   // The card is where the session on screen is named, so it is kept in sight.
   const listRef = useRef(null);
   useEffect(() => {
@@ -4813,13 +4945,24 @@ export function SessionList({
   const tuckedCount = [...byTicket.values()].reduce((n, g) => n + g.rows.length, 0);
   // As Shift+↑/↓ steps through them.
   const open = listed.filter(isOpen).sort(byLastSent);
-  const recent = listed.filter((s) => !isOpen(s));
+  const [recent, settled] = splitSettled(listed.filter((s) => !isOpen(s)), sessions);
 
   const [away, closeAway] = useOpenIn(elsewhere);
   const awayShown = q ? away.filter(({ f, s }) => `${s.title} ${s.id} ${f.name} ${f.branch || ""}`.toLowerCase().includes(q)) : away;
   const sibling = ({ f }) => !!repoRoot && f.repoRoot === repoRoot;
   const siblings = awayShown.filter(sibling);
   const others = awayShown.filter((a) => !sibling(a));
+
+  // Waiting on you outranks working, which outranks a finish not yet seen.
+  const badge = (s, waiting) =>
+    waiting ? (
+      <span className="session-badge asking">Needs you</span>
+    ) : s.busy ? (
+      <span className="session-badge busy">{s.status ? s.status[0].toUpperCase() + s.status.slice(1) : "Working"}</span>
+    ) : (
+      unseen?.has(s.id) && <span className="session-unseen" title="Finished while you were in another session" />
+    );
+  const when = (s, waiting) => (s.running === "terminal" ? "in a terminal" : s.running === "dv" && !s.busy && !waiting ? "running in dv" : relTime(s.updated));
 
   // Another folder's: opened, it takes the page to that folder. A worktree of
   // this repository is named by its branch, which is what tells them apart.
@@ -4828,10 +4971,19 @@ export function SessionList({
     const where = sibling(a) && f.branch ? f.branch : f.name;
     const go = () => openFolderSession(f.slug, s.id);
     return (
-      <div key={f.slug + s.id} role="button" tabIndex={0} className="session-row" onClick={go} onKeyDown={(e) => e.key === "Enter" && go()}>
+      <div
+        key={f.slug + s.id}
+        role="button"
+        tabIndex={0}
+        className={cx("session-row", unseen?.has(s.id) && "unseen")}
+        onClick={go}
+        onKeyDown={(e) => e.key === "Enter" && go()}
+      >
         <div className="session-row-head">
           <span className={cx("session-dot", s.running && "live-" + s.running, s.busy && "busy", req && "asking")} />
           <SessionName title={s.title || "New session"} hint={`${s.title || "New session"}\nIn ${f.name}`} />
+          {badge(s, req)}
+          <AgentIcon agent={s.agent || "claude"} size={12} className="session-agent-mark" />
           <button
             className="session-close"
             title={closeHint(s.running, s.temporary, s.shared)}
@@ -4845,13 +4997,12 @@ export function SessionList({
         </div>
         {(req || s.last) && <div className="session-last">{req ? `Wants to ${req.headline}` : secretsInText(plainText(s.last))}</div>}
         <div className="session-meta">
-          {req ? (
-            <span className="session-asking">waiting on you</span>
-          ) : (
-            <span>{s.running === "terminal" ? "in a terminal" : s.running === "dv" ? (s.busy ? "working" : "running in dv") : relTime(s.updated)}</span>
-          )}
+          <span>{when(s, req)}</span>
           <span className="spacer" />
-          <span className="session-folder">{where}</span>
+          <span className="session-folder" title={f.place || f.name}>
+            {sibling(a) && f.branch && <IconBranch size={11} />}
+            <span>{where}</span>
+          </span>
         </div>
       </div>
     );
@@ -4867,7 +5018,7 @@ export function SessionList({
         key={s.id}
         role="button"
         tabIndex={0}
-        className={cx("session-row", s.id === activeId && "on")}
+        className={cx("session-row", s.id === activeId && "on", unseen?.has(s.id) && "unseen")}
         onClick={() => onSelect(s.id)}
         onKeyDown={(e) => e.key === "Enter" && onSelect(s.id)}
       >
@@ -4879,6 +5030,20 @@ export function SessionList({
             hint={s.title || s.prompt || ""}
             onRename={!heldElsewhere(s) ? (t) => onRename(s.id, t) : null}
           />
+          {badge(s, asking?.has(s.id))}
+          <AgentIcon agent={s.agent || "claude"} size={12} className="session-agent-mark" />
+          {onSettle && !board?.[s.id] && (
+            <button
+              className="session-close"
+              title={s.settled ? "Back to Recent" : `Settle: done with it, into Settled${isOpen(s) ? ", closing it" : ""}. Sending to it brings it back.`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSettle(s.id, !s.settled);
+              }}
+            >
+              {s.settled ? <IconUndo size={11} /> : <IconCheck size={11} />}
+            </button>
+          )}
           {onRemove && (
             <button
               className="session-close"
@@ -4911,11 +5076,8 @@ export function SessionList({
           </div>
         )}
         <div className="session-meta">
-          {asking?.has(s.id) ? (
-            <span className="session-asking">waiting on you</span>
-          ) : (
-            <span>{s.running === "terminal" ? "in a terminal" : s.running === "dv" ? (s.busy ? s.status || "working" : "running in dv") : relTime(s.updated)}</span>
-          )}
+          {/* Waiting on you and working are the head's to say. */}
+          <span>{when(s, asking?.has(s.id))}</span>
           <SessionID id={s.id} />
           {s.temporary && (
             <span className="session-temporary" title="Temporary: it leaves the list once closed">
@@ -4933,12 +5095,13 @@ export function SessionList({
             </span>
           )}
           <span className="spacer" />
-          {c && (
+          {/* Said once it is worth a thought: below half, every card would say a small number. */}
+          {c && pct >= 50 && (
             <span
               className={cx("session-context", c.used >= limit * 0.9 ? "high" : c.used >= limit * 0.75 && "warn")}
               title={`Context: ${c.used.toLocaleString()} of ${c.max.toLocaleString()} tokens`}
             >
-              {Math.round(pct)}%
+              {Math.round(pct)}% context
             </span>
           )}
         </div>
@@ -4987,6 +5150,7 @@ export function SessionList({
         {group("worktrees", "Worktrees", siblings, awayRow, keptAway)}
         {group("others", "Other folders", others, awayRow, keptAway)}
         {group("recent", "Recent", recent, row, kept)}
+        {group("settled", "Settled", settled, row, kept)}
         {tuckedCount > 0 && groupHead("board", "Board", tuckedCount)}
         {!isFolded("board") &&
           [...byTicket].map(([id, g]) => (

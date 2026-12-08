@@ -375,7 +375,20 @@ export const heldElsewhere = (s) => s?.running === "terminal" && !s.shared;
 // time, the session's last activity stands in.
 export const byLastSent = (a, b) => Date.parse(b.sent || b.updated) - Date.parse(a.sent || a.updated);
 
-export const workingLabel = () => "Claude is working";
+// splitSettled parts closed sessions into recent and settled: settled is put
+// away by the user, or left alone for SETTLED_MS before the last activity in
+// any of all, so time away from dv settles nothing, and the newest few stay
+// recent however old. One a terminal has is in use, whatever it was marked.
+const SETTLED_MS = 3 * 24 * 3600 * 1000;
+const RECENT_KEPT = 3;
+export function splitSettled(closed, all) {
+  const inUse = (s) => !!s.running;
+  const byNew = closed.filter((s) => !s.settled && !inUse(s)).sort((a, b) => Date.parse(b.updated) - Date.parse(a.updated));
+  const newest = Math.max(0, ...all.map((s) => Date.parse(s.updated) || 0));
+  const settled = new Set(byNew.filter((s, i) => i >= RECENT_KEPT && newest - Date.parse(s.updated) > SETTLED_MS));
+  for (const s of closed) if (s.settled && !inUse(s)) settled.add(s);
+  return [closed.filter((s) => !settled.has(s)), closed.filter((s) => settled.has(s))];
+}
 
 // modelSource is where a model on the picker comes from, for its editor: ""
 // for Claude Code's own.
