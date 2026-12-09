@@ -12088,6 +12088,144 @@ a.board-pr:hover {
   display: none;
 }
 
+/* The board before its first ticket, as the hub's own start page. */
+.board-start {
+  container: board-start / inline-size;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+  padding: 10vh 24px 48px;
+  overflow-y: auto;
+}
+
+.board-start > * {
+  width: 100%;
+  max-width: 880px;
+}
+
+.board-start > .hub-start-head,
+.board-start > .hub-start-tip {
+  max-width: 540px;
+  text-wrap: balance;
+}
+
+/* The stages on a line, a dot each: the reader's in the accent, the agents' a
+   ring, so where they come in reads at a glance. */
+.board-start-track {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 0 16px;
+  margin: 0;
+  padding: 20px 20px 22px;
+  list-style: none;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-xl);
+  background: var(--bg-bar);
+}
+
+.board-start-track > li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.board-start-track > li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  left: 18px;
+  right: -12px;
+  height: 1px;
+  background: var(--border);
+}
+
+.board-start-dot {
+  width: 11px;
+  height: 11px;
+  margin-bottom: 10px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--fg-4);
+}
+
+.board-start-track > li.yours .board-start-dot {
+  background: var(--accent);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+
+.board-start-stage {
+  color: var(--fg);
+  font: 500 var(--fs-md) / 1.4 var(--font-ui);
+}
+
+/* Held open when empty, so every note starts on one line. */
+.board-start-who {
+  min-height: 1.4em;
+  color: var(--fg-3);
+  font: 600 var(--fs-tag) / 1.4 var(--font-ui);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.board-start-track > li.yours .board-start-who {
+  color: var(--accent);
+}
+
+.board-start-note {
+  margin-top: 4px;
+  color: var(--fg-3);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
+.board-start-ways {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+/* Too narrow for six side by side: the line runs down instead. */
+@container board-start (max-width: 760px) {
+  .board-start-track {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+
+  .board-start-track > li {
+    display: grid;
+    grid-template-columns: 11px auto 1fr;
+    column-gap: 12px;
+    row-gap: 0;
+    align-items: baseline;
+  }
+
+  .board-start-track > li:not(:last-child)::after {
+    top: 18px;
+    bottom: -12px;
+    left: 5px;
+    right: auto;
+    width: 1px;
+    height: auto;
+  }
+
+  .board-start-dot {
+    margin: 0;
+    align-self: start;
+    translate: 0 4px;
+  }
+
+  .board-start-note {
+    grid-column: 2 / -1;
+    margin: 0;
+  }
+
+  .board-start-ways {
+    grid-template-columns: 1fr;
+  }
+}
+
 .board-col.board-inbox {
   flex: 0 1 420px;
   min-width: 300px;

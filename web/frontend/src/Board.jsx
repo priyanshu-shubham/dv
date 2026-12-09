@@ -844,6 +844,75 @@ function columnOrder(list, byId) {
   return [...list].sort((a, b) => rank(a) - rank(b) || (rank(a) === 0 ? (waitingSince(a) || "").localeCompare(waitingSince(b) || "") : byPriority(a, b)));
 }
 
+// The stages as a board with no tickets yet tells them: who has a ticket
+// there, and what happens to it.
+const START_STEPS = [
+  ["inbox", "You", "Filed by you or an agent, it waits here until you move it on."],
+  ["scope", "Scoper", "Turns a rough request into a full ticket, and asks what it can't decide."],
+  ["plan", "Planner", "Looks into it and plans it in slices; another model reviews the plan."],
+  ["build", "Builder", "Builds it on a branch of its own, and reviewers check each round."],
+  ["review", "You", "Read the change, comment, send it back, or approve it and open the PR."],
+  ["merged", "", "Done. Kept here until it's archived."],
+];
+
+// BoardStart is the board before its first ticket: what it does, and the
+// two kinds of thing it holds, N and T opening each.
+function BoardStart({ active, drives, onNew }) {
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target) || document.querySelector(".backdrop")) return;
+      const k = e.key.toLowerCase();
+      if (k !== "n" && k !== "t") return;
+      e.preventDefault();
+      onNew(k === "t" ? "task" : "inbox");
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [active, onNew]);
+  return (
+    <div className="board-start">
+      <div className="hub-start-head">
+        <h1 className="agent-start-title">Hand work to agents</h1>
+        <p>Each ticket is a change to this repository. Move one on and an agent takes each stage, hands it to the next, and stops when it needs you.</p>
+      </div>
+      <ol className="board-start-track">
+        {START_STEPS.map(([key, who, note]) => (
+          <li key={key} className={cx(who === "You" && "yours")}>
+            <span className="board-start-dot" />
+            <span className="board-start-stage">{LABEL[key]}</span>
+            <span className="board-start-who">{who}</span>
+            <span className="board-start-note">{note}</span>
+          </li>
+        ))}
+      </ol>
+      <div className="hub-ways board-start-ways">
+        <button className="hub-way" onClick={() => onNew("inbox")}>
+          <span className="hub-way-icon">
+            <IconPlus size={15} />
+          </span>
+          <span className="hub-way-title">New ticket</span>
+          <span className="hub-way-note">A change to the code. File it in the Inbox, or start it at Scope, Plan or Build.</span>
+          <kbd>N</kbd>
+        </button>
+        <button className="hub-way" onClick={() => onNew("task")}>
+          <span className="hub-way-icon">
+            <IconTask size={15} />
+          </span>
+          <span className="hub-way-title">New task</span>
+          <span className="hub-way-note">Something you do by hand, with a due day you're reminded of, a checklist and notes.</span>
+          <kbd>T</kbd>
+        </button>
+      </div>
+      <p className="hub-start-tip">
+        {drives
+          ? "Agents file tickets too: ask one in any session here to put something on the board, and it lands in the Inbox."
+          : "The board's agents run in the dv of the repository's main checkout; open it there to move tickets on."}
+      </p>
+    </div>
+  );
+}
+
 // BoardView is the Board mode: the Inbox, the stages at work and the merged
 // shelf, or the ticket open in their place, which keeps them as they were.
 // session(id) draws a session's conversation, to talk to its agent.
@@ -950,8 +1019,12 @@ export default function BoardView({ active, board, load, loadError, openId, onOp
       setOver(null);
     },
   });
+  const fresh = board.version !== undefined && !board.tickets.length;
   return (
     <div className="board-pane" hidden={!active}>
+      {fresh ? (
+        <BoardStart active={onBoard && !adding} drives={board.drives} onNew={setAdding} />
+      ) : (
       <div className="board-main" hidden={!!openId}>
       <div className="board-bar-top">
         <label className="hub-search board-find">
@@ -1019,9 +1092,11 @@ export default function BoardView({ active, board, load, loadError, openId, onOp
       </div>
       <MergedShelf list={shown.filter((t) => t.stage === "merged")} byId={byId} drives={board.drives} act={act} onOpen={setOpenId} dropOver={over === "merged"} />
       </div>
+      )}
       {adding && (
         <NewTicket
-          start={adding}
+          start={adding === "task" ? "inbox" : adding}
+          asTask={adding === "task"}
           known={known}
           models={models}
           picks={board.picks}
@@ -1610,7 +1685,7 @@ function MergedShelf({ list, byId, drives, act, onOpen, dropOver }) {
   );
 }
 
-export function NewTicket({ start = "inbox", known, models, picks, onClose, onCreate }) {
+export function NewTicket({ start = "inbox", asTask = false, known, models, picks, onClose, onCreate }) {
   const [title, setTitle] = useState("");
   const [request, setRequest] = useState("");
   const [labels, setLabels] = useState([]);
@@ -1621,7 +1696,7 @@ export function NewTicket({ start = "inbox", known, models, picks, onClose, onCr
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   // A task is done by hand: no stage's agent takes it up.
-  const [task, setTask] = useState(false);
+  const [task, setTask] = useState(asTask);
   const [due, setDue] = useState("");
   const role = !task && MOVE_STARTS[stage];
   const create = () => {
