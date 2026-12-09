@@ -7129,41 +7129,6 @@ body.resizing * {
   font-size: var(--fs-xs);
 }
 
-/* A finished turn's steps, folded to one line under what was asked. */
-.agent-turn-fold {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: var(--ctl-h-sm);
-  margin: 2px 0 4px -6px;
-  padding: 0 6px;
-  border-radius: var(--r-md);
-  color: var(--fg-3);
-  font-size: var(--fs-xs);
-}
-
-.agent-turn-fold:hover {
-  color: var(--fg-2);
-  background: var(--bg-hover);
-}
-
-.agent-turn-fold .dim {
-  color: var(--fg-3);
-}
-
-.agent-turn-fold .dim::before {
-  content: "·";
-  margin-right: 6px;
-}
-
-.agent-turn-fold .twisty {
-  transition: transform 0.12s ease;
-}
-
-.agent-turn-fold.open .twisty {
-  transform: rotate(90deg);
-}
-
 .agent-working-time {
   flex: none;
   font-size: var(--fs-xs);
@@ -7462,14 +7427,10 @@ body.resizing * {
   white-space: nowrap;
 }
 
-/* Grey as the close beside it; showing every step is a state, so it stays lit. */
-button.ghost.agent-steps {
+/* Grey as the close beside it: its icon says what a click does, the cards
+   what is so. */
+button.ghost.agent-hunks {
   color: var(--fg-3);
-}
-
-button.ghost.agent-steps.on {
-  color: var(--fg);
-  background: var(--bg-active);
 }
 
 /* Room between the header and what scrolls under it, which a file's head

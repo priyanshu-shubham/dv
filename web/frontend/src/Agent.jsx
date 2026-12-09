@@ -52,7 +52,7 @@ import {
 import { readPref, setPref, usePref } from "./prefs.js";
 import { slug } from "./boot.js";
 import {
-  AgentIcon, IconArrowUp, IconAsk, IconBack, IconBolt, IconBranch, IconChat, IconCheck, IconChevron, IconCopy, IconSplit, IconSteps, IconEdit, IconChevronDown, IconChevronUp, IconFile, IconForward, IconGrip, IconLock, IconMaximize, IconNewSession, IconOpenOut, IconPin, IconPlus, IconReply, IconStop,
+  AgentIcon, IconArrowUp, IconAsk, IconBack, IconBolt, IconBranch, IconChat, IconCheck, IconChevron, IconCopy, IconSplit, IconFold, IconUnfold, IconEdit, IconChevronDown, IconChevronUp, IconFile, IconForward, IconGrip, IconLock, IconMaximize, IconNewSession, IconOpenOut, IconPin, IconPlus, IconReply, IconStop,
   IconTemporary,
   IconTrash,
   IconUndo, IconX,
@@ -935,13 +935,9 @@ export default function AgentView({
   // Up goes back through what was said here, as in the terminal.
   const history = useMemo(() => prompts.map(saidAs).filter((t) => t.trim()), [prompts]);
   const runs = useMemo(() => runsOf(items, !!live?.busy, running), [items, live?.busy, running]);
-  // Whether finished turns show their steps is the reader's mood for the
-  // repository, so it is kept for it, as last picked.
-  const [showSteps, setShowSteps] = usePersisted("showTurnSteps", false, { folder: true });
-  const folds = useMemo(() => (showSteps ? NO_FOLDS : foldsOf(items, !!live?.busy, byTool)), [showSteps, items, live?.busy, byTool]);
-  // Finished turns read folded; these are the ones opened, by turn.
-  const [openTurns, setOpenTurns] = useState(() => new Set());
-  const toggleTurn = useCallback((turn) => setOpenTurns((s) => (s.has(turn) ? new Set([...s].filter((t) => t !== turn)) : new Set(s).add(turn))), []);
+  // Whether edits show their hunks or just their file is the reader's mood
+  // for the repository, so it is kept for it, as last picked.
+  const [hunksFolded, setHunksFolded] = usePersisted("hunksFolded", false, { folder: true });
   const pictures = usePictures(id, items, root);
   // What Claude left at work - agents, and commands in the background - over
   // the message box, each opening on what it is doing; peek is the call open.
@@ -2103,7 +2099,7 @@ export default function AgentView({
     prompts.length > 1 && { icon: "up", label: "Jump to a message", run: () => setSheet({ type: "jump" }) },
     !readOnly && (prompts.length > 0 || earlier) && { icon: "undo", label: "Rewind…", run: () => setRewinding({}) },
     full !== null && !readOnly && !lost && { icon: "compress", label: `Compact (${full}% full)`, run: compactNow },
-    { icon: "hunk", label: showSteps ? "Fold finished turns" : "Show every step", run: () => setShowSteps(!showSteps) },
+    { icon: "hunk", label: hunksFolded ? "Show edits' hunks" : "Fold edits to their files", run: () => setHunksFolded(!hunksFolded) },
     "-",
     !readOnly && { icon: "timer", label: temporary ? "Keep in the list" : "Make temporary", run: toggleTemporary },
     id && !readOnly && { icon: "pin", label: kept ? "Let it stop when idle" : "Keep running", run: toggleKept },
@@ -2308,16 +2304,12 @@ export default function AgentView({
           <span className="spacer" />
           {!docked && (
             <button
-              className={cx("ghost", "agent-steps", showSteps && "on")}
-              aria-pressed={showSteps}
-              onClick={() => setShowSteps(!showSteps)}
-              title={
-                showSteps
-                  ? "Finished turns: every step. Click to fold all but their edits (every session here)"
-                  : "Finished turns: just their edits. Click to show every step too - reads, commands, thinking (every session here)"
-              }
+              className="ghost agent-hunks"
+              aria-pressed={hunksFolded}
+              onClick={() => setHunksFolded(!hunksFolded)}
+              title={hunksFolded ? "Unfold edits to show their hunks (every session here)" : "Fold edits to their files (every session here)"}
             >
-              <IconSteps size={14} />
+              {hunksFolded ? <IconUnfold size={14} /> : <IconFold size={14} />}
             </button>
           )}
           {live?.context?.max > 0 && <ContextMeter context={live.context} onCompact={!readOnly && !lost ? compactNow : null} />}
@@ -2420,11 +2412,8 @@ export default function AgentView({
               onUndo={undoable(it.uuid) ? undoSent : undefined}
               run={runs.byFirst.get(it.key)}
               folded={runs.folded.has(it.key)}
-              fold={folds.roles.get(it.key)}
-              turn={folds.turns.get(folds.roles.get(it.key)?.turn)}
-              turnOpen={openTurns.has(folds.roles.get(it.key)?.turn)}
-              onToggleTurn={toggleTurn}
               onReview={review}
+              hunksFolded={hunksFolded}
               root={root}
               // As last heard, while dv is out of reach: the rows hold still instead.
               busy={!!live?.busy}
@@ -3068,27 +3057,7 @@ function withWorked(items, busy) {
   return out;
 }
 
-// Item is one item of the conversation, as its turn's fold has it: a folded
-// turn's steps stand back behind the first one's line, its edits staying in
-// sight. Still one child per item, a hidden one where there is nothing.
 const Item = memo(function Item(props) {
-  const { fold, turn, turnOpen, onToggleTurn } = props;
-  if (!fold) return itemBody(props);
-  // The head says how long the turn took, so its end need not.
-  if (fold.end) return <div hidden />;
-  const line = fold.head && <TurnFold turn={turn} open={turnOpen} onToggle={() => onToggleTurn(fold.turn)} />;
-  if (!turnOpen && !fold.keep) return line || <div hidden />;
-  return line ? (
-    <div className="agent-turn-steps">
-      {line}
-      {itemBody(props)}
-    </div>
-  ) : (
-    itemBody(props)
-  );
-});
-
-function itemBody(props) {
   const { item } = props;
   switch (item.kind) {
     case "worked":
@@ -3148,59 +3117,7 @@ function itemBody(props) {
       );
   }
   return null;
-}
-
-// FOLDED are what a finished turn did on the way to its answer: its calls,
-// its thinking, and the words between them. A question it asked and you
-// answered stays out, as does a call with comments on it.
-const FOLDED = new Set(["tool", "thinking", "text"]);
-
-// foldsOf finds each finished turn's steps, by item: the first's line folds
-// them all, and the turn's end - how long it worked - says what it changed.
-// The turn still going stays open, as does one with nothing to fold.
-const NO_FOLDS = { roles: new Map(), turns: new Map() };
-
-function foldsOf(items, busy, byTool) {
-  const roles = new Map();
-  const turns = new Map();
-  let key = null;
-  let members = [];
-  const close = () => {
-    if (!key) return;
-    const answer = members.findLast((it) => it.kind === "text");
-    // What it changed stays in sight, folded or not.
-    const steps = members.filter(
-      (it) => it !== answer && FOLDED.has(it.kind) && !it.result?.said && !it.result?.edited && !(it.toolId && byTool.get(it.toolId)?.length),
-    );
-    const end = members.findLast((it) => it.kind === "worked");
-    if (!steps.length || !end) return;
-    turns.set(key, { took: end.took, steps: steps.length });
-    // The fold's line goes where the turn's working starts, an edit's place included.
-    const first = members.find((it) => steps.includes(it) || it.result?.edited);
-    for (const it of steps) roles.set(it.key, { turn: key, head: it === first });
-    if (first?.result?.edited) roles.set(first.key, { turn: key, head: true, keep: true });
-    roles.set(end.key, { turn: key, end: true });
-  };
-  for (const it of items) {
-    if (it.turn) {
-      close();
-      [key, members] = [it.key, []];
-    } else if (key) members.push(it);
-  }
-  if (!busy) close();
-  return { roles, turns };
-}
-
-// TurnFold is a finished turn's working, folded to how long it took.
-function TurnFold({ turn, open, onToggle }) {
-  return (
-    <button className={cx("agent-turn-fold", open && "open")} onClick={onToggle} aria-expanded={open} title={open ? "Fold the steps away" : "Show each step"}>
-      <span>Worked for {duration(Math.max(turn.took || 0, 1000), true)}</span>
-      <span className="dim">{plural(turn.steps, "step")}</span>
-      <IconChevron size={11} className="twisty" />
-    </button>
-  );
-}
+});
 
 // PeerMessage is what another session sent this one with SendMessage. It is
 // not what you said, so it keeps to the left, with who sent it.
@@ -4490,7 +4407,7 @@ function Todos({ todos }) {
 // fetched when the card nears the screen, and commented on the way the diff
 // is. A comment here remembers the edit it was left on, and goes with the next
 // message unless taken out.
-function EditCard({ item, session, view, contextLines, wrap, threads, onAttach, onComment, onThreadAction, onSymbol, onOpenFile, onReview }) {
+function EditCard({ item, session, view, contextLines, wrap, threads, onAttach, onComment, onThreadAction, onSymbol, onOpenFile, onReview, hunksFolded }) {
   const whose = "Claude's edit";
   const e = item.result.edited;
   const ref = useRef(null);
@@ -4499,7 +4416,10 @@ function EditCard({ item, session, view, contextLines, wrap, threads, onAttach, 
   const [selection, setSelection] = useState(null);
   const [composing, setComposing] = useState(null);
   const [, force] = useState(0);
-  const [collapsed, setCollapsed] = useState(false);
+  // Its own arrow outranks the view's toggle until the toggle is flipped again.
+  const [own, setOwn] = useState(null);
+  useEffect(() => setOwn(null), [hunksFolded]);
+  const collapsed = own ?? !!hunksFolded;
   const fd = state?.ed?.diff;
   // Only a whole file renders: with just the changed lines kept, it would not read.
   const [preview, setPreview] = useState(false);
@@ -4574,7 +4494,7 @@ function EditCard({ item, session, view, contextLines, wrap, threads, onAttach, 
   return (
     <div className="file agent-edit" id={"tool-" + item.toolId} ref={ref}>
       <header className="file-head">
-        <button className="file-collapse" onClick={() => setCollapsed(!collapsed)} title={collapsed ? "Show the change" : "Fold the change to its file"}>
+        <button className="file-collapse" onClick={() => setOwn(!collapsed)} title={collapsed ? "Show the change" : "Fold the change to its file"}>
           {collapsed ? <IconChevron /> : <IconChevronDown />}
         </button>
         <span className={cx("badge", e.created ? "st-A" : "st-M")}>{e.created ? "A" : "M"}</span>

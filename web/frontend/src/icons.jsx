@@ -71,8 +71,9 @@ export const IconFullScreen = svg(<path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5L
 export const IconShrink =svg(<path d="M13.5 6.5h-4v-4M2.5 9.5h4v4M9.5 6.5l4-4M6.5 9.5l-4 4" />, { stroke: true });
 export const IconOpenOut =svg(<path d="M9.5 2.5h4v4M13.5 2.5L8 8M11.5 9.5v4h-9v-9h4" />, { stroke: true });
 export const IconCollapse = svg(<path d="M5 3.5l3 3 3-3M5 12.5l3-3 3 3" />, { stroke: true });
-// A finished turn's steps, each a line.
-export const IconSteps = svg(<path d="M3 4h.01M3 8h.01M3 12h.01M6.5 4h6.5M6.5 8h6.5M6.5 12h6.5" />, { stroke: true });
+// An editor's fold and unfold: chevrons in to the line, or out from it.
+export const IconFold = svg(<path d="M5.5 1.5L8 4l2.5-2.5M5.5 14.5L8 12l2.5 2.5M3 8h10" />, { stroke: true });
+export const IconUnfold = svg(<path d="M5.5 4L8 1.5 10.5 4M5.5 12L8 14.5l2.5-2.5M3 8h10" />, { stroke: true });
 export const IconFilter = svg(<path d="M2.5 3h11L9.2 8.3V13l-2.4-1.2V8.3z" />, { stroke: true });
 // A side panel, its arrow folding it to the right edge, or opening it back out.
 export const IconPanelFold = svg(<><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="M10 2.5v11M5 6l2 2-2 2" /></>, { stroke: true });
