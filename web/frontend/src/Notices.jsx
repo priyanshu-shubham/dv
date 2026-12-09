@@ -270,7 +270,7 @@ const readUnseen = () => {
   }
 };
 
-export function useUnseen(activity, elsewhere, onScreen) {
+export function useUnseen(activity, board, elsewhere, onScreen) {
   const [unseen, setUnseen] = useState(readUnseen);
   const change = (f) => {
     const next = f(readUnseen());
@@ -283,17 +283,27 @@ export function useUnseen(activity, elsewhere, onScreen) {
     return () => removeEventListener("storage", on);
   }, []);
   // A turn's end is seen as busy going false between two looks; a terminal's
-  // own is not dv's to flag, its reader is there.
+  // own is not dv's to flag, its reader is there. Nor is a board agent's, the
+  // board going on, but for one opened on a ticket to talk it over: as the
+  // server's own finish notice has it. One flagged before its ticket was known
+  // is let go.
   const busy = useRef(new Map());
   useEffect(() => {
     const ended = [];
-    for (const s of [activity, ...(elsewhere || []).map((f) => f.sessions)].flat()) {
-      if (!s) continue;
-      if (busy.current.get(s.id) && !s.busy && s.running !== "terminal" && s.id !== onScreen) ended.push(s.id);
-      busy.current.set(s.id, !!s.busy);
-    }
-    if (ended.length) change((u) => [...u.filter((id) => !ended.includes(id)), ...ended]);
-  }, [activity, elsewhere]);
+    const quiet = new Set();
+    const look = (sessions, board) => {
+      for (const s of sessions || []) {
+        const role = board?.[s.id]?.role;
+        if (role && role !== "chat") quiet.add(s.id);
+        else if (busy.current.get(s.id) && !s.busy && s.running !== "terminal" && s.id !== onScreen) ended.push(s.id);
+        busy.current.set(s.id, !!s.busy);
+      }
+    };
+    look(activity, board);
+    for (const f of elsewhere || []) look(f.sessions, f.board);
+    if (ended.length || readUnseen().some((id) => quiet.has(id)))
+      change((u) => [...u.filter((id) => !ended.includes(id) && !quiet.has(id)), ...ended]);
+  }, [activity, board, elsewhere]);
   useEffect(() => {
     if (onScreen && unseen.includes(onScreen)) change((u) => u.filter((id) => id !== onScreen));
   }, [onScreen, unseen]);

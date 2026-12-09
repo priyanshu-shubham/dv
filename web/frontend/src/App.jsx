@@ -286,7 +286,7 @@ export default function App() {
   const { requests, sessions: activity } = useAgentEvents();
   const elsewhere = useHubActivity();
   useAppBadge(requests.length + waitingIn(elsewhere));
-  const unseen = useUnseen(activity, elsewhere, (phoneApp ? phoneSession : mode === "agent") ? agentId : "");
+  const unseen = useUnseen(activity, agent.board, elsewhere, (phoneApp ? phoneSession : mode === "agent") ? agentId : "");
   const unseenIn = useMemo(() => new Set((elsewhere || []).filter((f) => f.sessions?.some((s) => unseen.has(s.id))).map((f) => f.slug)), [elsewhere, unseen]);
   // Sessions dv runs that are at work, here or in the hub's other folders: a restart stops them.
   const working = [activity, ...(elsewhere || []).map((f) => f.sessions)].flat().filter((s) => s?.busy && s.running === "dv").length;

@@ -112,7 +112,7 @@ export default function Hub() {
   // What the folders are doing, for the sessions at work in them.
   const elsewhere = useHubActivity();
   useAppBadge(waitingIn(elsewhere));
-  const unseen = useUnseen(null, elsewhere, "");
+  const unseen = useUnseen(null, null, elsewhere, "");
   const unseenIn = useMemo(() => new Set((elsewhere || []).filter((f) => f.sessions?.some((s) => unseen.has(s.id))).map((f) => f.slug)), [elsewhere, unseen]);
   const dot = tabDot(useNotices({ desktop: notices, go: openFolderSession, sound: !phoneApp && settings.noticeSound !== false }));
   const update = useUpdate(settings.updateCheck === false);
