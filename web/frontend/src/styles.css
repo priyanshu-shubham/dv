@@ -1623,6 +1623,79 @@ button.headref:hover {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 0 0 1px var(--border);
 }
 
+/* ModeSwitch measures which step fits: every name, only the open mode's, or
+   marks alone. One raised pill slides under the open mode. */
+.sidebar-modes .mode-switch {
+  position: relative;
+}
+
+.mode-pill {
+  position: absolute;
+  top: 2px;
+  left: 0;
+  width: 0;
+  height: calc(var(--ctl-h) + 2px);
+  border-radius: calc(var(--r-lg) - 2px);
+  background: var(--bg-raised);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 0 0 1px var(--border);
+  transition: transform 0.18s ease, width 0.18s ease;
+  pointer-events: none;
+}
+
+.sidebar-modes .mode-switch > button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+}
+
+.sidebar-modes .mode-switch > button.on,
+.sidebar-modes .mode-switch > button.on:hover {
+  background: none;
+  box-shadow: none;
+}
+
+.mode-switch > button > svg {
+  display: none;
+  flex: none;
+}
+
+.mode-switch .mode-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar-modes .mode-switch[data-measure] > button {
+  flex: none;
+}
+
+.mode-switch[data-fit="open"] > button > svg,
+.mode-switch[data-fit="marks"] > button > svg {
+  display: block;
+}
+
+.mode-switch[data-fit="open"] > button:not(.on) .mode-name,
+.mode-switch[data-fit="marks"] .mode-name {
+  display: none;
+}
+
+.mode-switch[data-fit="open"] > button.on .mode-name {
+  margin-left: 6px;
+}
+
+.mode-switch[data-fit="open"] > button:not(.on) :is(.seg-count, .mode-unseen, .attached-count),
+.mode-switch[data-fit="marks"] :is(.seg-count, .mode-unseen, .attached-count) {
+  margin-left: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mode-pill {
+    transition: none;
+  }
+}
+
 /* ---------- scope picker ---------- */
 
 .scope {
@@ -7551,12 +7624,12 @@ button.ghost.agent-context {
    percent, in slots a plan without that limit leaves empty. */
 .plan-usage {
   display: grid;
-  grid-template-columns: auto repeat(var(--slots, 2), auto var(--bar, 40px) auto);
+  flex: 0 1 auto;
+  grid-template-columns: auto repeat(var(--slots, 2), auto minmax(12px, 40px) auto);
   justify-content: end;
   align-items: center;
   column-gap: 6px;
   row-gap: 3px;
-  min-width: 0;
   font: var(--fs-xs) var(--font-mono);
   font-variant-numeric: tabular-nums;
   color: var(--fg-3);
@@ -7599,8 +7672,9 @@ button.ghost.agent-context {
   padding-block: 5px;
 }
 
-/* A narrow sidebar keeps the usage on one line: the bars give way down to a
-   stub, then the count of sessions goes, which the list already shows. */
+/* A narrow sidebar keeps the usage on one line: the count of sessions, which
+   the list already shows, wraps onto a hidden second line once it no longer
+   fits beside it, then the bars give way down to a stub, then go. */
 .plan-limit .meter {
   flex: 0 1 40px;
   min-width: 12px;
@@ -7610,14 +7684,38 @@ button.ghost.agent-context {
   width: auto;
 }
 
-@container foot (max-width: 228px) {
-  .session-count {
-    display: none;
-  }
+/* Hidden, not removed: the grid places each limit's parts in turn. */
+.plan-usage[data-tight] {
+  grid-template-columns: auto repeat(var(--slots, 2), auto 0 auto);
+  column-gap: 3px;
+}
 
-  .plan-usage {
-    --bar: 14px;
-  }
+.plan-usage[data-tight] .meter {
+  min-width: 0;
+  visibility: hidden;
+}
+
+.plan-usage[data-tight] .plan-limit > :first-child {
+  margin-left: 0;
+}
+
+.session-count {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 1.4em;
+  line-height: 1.4em;
+  overflow: hidden;
+  white-space: normal;
+}
+
+/* A break before the count, which flex wrapping would not take. */
+.session-count::before {
+  content: "\200b";
+}
+
+.session-count > span {
+  display: inline-block;
+  white-space: nowrap;
 }
 
 .agent-cost {

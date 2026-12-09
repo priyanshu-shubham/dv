@@ -5,8 +5,8 @@ import { blockedNote, BranchText, branchRows, fetchNote, openWorktree, rowHint, 
 import { cx, modKey, useCopy, useDismiss } from "./util.js";
 import { HubMark } from "./Machine.jsx";
 import {
-  IconBack, IconBell, IconBolt, IconBranch, IconCheck, IconChevronDown, IconComment, IconCommit, IconDownload, IconPad, IconPin, IconPlus, IconSearch, IconSettings,
-  IconUndo,
+  IconBack, IconBell, IconBoard, IconBolt, IconBranch, IconCheck, IconChevronDown, IconComment, IconCommit, IconDiff, IconDownload, IconFile, IconPad, IconPin,
+  IconPlus, IconSearch, IconSettings, IconShell, IconSpark, IconUndo,
 } from "./icons.jsx";
 
 const PR_MS = 60000;
@@ -308,35 +308,67 @@ export default function Header({
   );
 }
 
-// ModeSwitch is Diff, Files, Agent and Terminal, at the top of the sidebar
-// whose list each of them fills; a folder outside git has no Diff, and dv on
-// Windows no Terminal. Files is Code mode, by its name in the code. Agent
-// counts what waits to go with the next message.
+// ModeSwitch is Agent, Board, Diff, Files and Terminal, at the top of the
+// sidebar whose list each of them fills; a folder outside git has no Board or
+// Diff, and dv on Windows no Terminal. Files is Code mode, by its name in the
+// code. Agent counts what waits to go with the next message. In a sidebar too
+// narrow for every name only the open mode keeps its own, beside its mark, and
+// then none do, so the titles lead with the name.
 export function ModeSwitch({ mode, modes, onMode, attached, uncommitted, unseen }) {
   const agent = mode === "agent";
+  const trackRef = useRef(null);
+  const pillRef = useRef(null);
+  // Set on the element rather than through state, so each step is measured
+  // before the page paints.
+  const fit = (glide) => {
+    const track = trackRef.current;
+    if (!track?.offsetWidth) return;
+    // Natural widths, unrounded: scrollWidth rounds away a name cut by under
+    // a pixel, which still ends in an ellipsis.
+    const cs = getComputedStyle(track);
+    const room = track.getBoundingClientRect().width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const buttons = [...track.querySelectorAll("button")];
+    track.dataset.measure = "";
+    for (const step of ["names", "open", "marks"]) {
+      track.dataset.fit = step;
+      const need = buttons.reduce((w, b) => w + b.getBoundingClientRect().width, parseFloat(cs.columnGap) * (buttons.length - 1));
+      if (need <= room) break;
+    }
+    delete track.dataset.measure;
+    const on = track.querySelector("button.on");
+    const pill = pillRef.current;
+    if (!on) return void (pill.style.width = "0");
+    if (!glide) pill.style.transition = "none";
+    pill.style.transform = `translateX(${on.offsetLeft}px)`;
+    pill.style.width = `${on.offsetWidth}px`;
+    if (!glide) {
+      void pill.offsetWidth;
+      pill.style.transition = "";
+    }
+  };
+  const glided = useRef(false);
+  useLayoutEffect(() => {
+    fit(glided.current);
+    glided.current = true;
+  }, [mode, modes, attached, uncommitted, unseen]);
+  useLayoutEffect(() => {
+    const ro = new ResizeObserver(() => fit(false));
+    ro.observe(trackRef.current);
+    // The UI font arriving late changes how wide the names are.
+    document.fonts?.ready.then(() => fit(false));
+    return () => ro.disconnect();
+  }, []);
   return (
-    <div className="seg mode-switch" role="group" aria-label="Mode">
-      {modes.includes("diff") && (
-        <button
-          className={cx(mode === "diff" && "on")}
-          aria-pressed={mode === "diff"}
-          onClick={() => onMode("diff")}
-          title={`The changes (Shift+←/→ steps through the modes)${uncommitted ? ` - ${uncommitted} file${uncommitted === 1 ? "" : "s"} uncommitted` : ""}`}
-        >
-          Diff
-          {uncommitted > 0 && <span className="seg-count">{uncommitted}</span>}
-        </button>
-      )}
-      <button className={cx(mode === "code" && "on")} aria-pressed={mode === "code"} onClick={() => onMode("code")} title="Every file, one at a time (Shift+←/→ steps through the modes)">
-        Files
-      </button>
+    <div className="seg mode-switch" role="group" aria-label="Mode" ref={trackRef}>
+      <span className="mode-pill" ref={pillRef} />
       <button
         className={cx(agent && "on")}
         aria-pressed={agent}
         onClick={() => onMode("agent")}
-        title={`Claude Code sessions (Shift+←/→ steps through the modes)${attached ? ` - ${attached} added to your next message` : ""}${unseen ? ` - ${unseen} finished since you looked` : ""}`}
+        title={`Agent: Claude Code sessions (Shift+←/→ steps through the modes)${attached ? ` - ${attached} added to your next message` : ""}${unseen ? ` - ${unseen} finished since you looked` : ""}`}
       >
-        Agent
+        <IconSpark size={14} />
+        <span className="mode-name">Agent</span>
         {!agent && unseen > 0 && !attached && <span className="mode-unseen" />}
         {/* Keyed by the count, so each addition pulses. */}
         {attached > 0 && (
@@ -345,24 +377,47 @@ export function ModeSwitch({ mode, modes, onMode, attached, uncommitted, unseen 
           </span>
         )}
       </button>
-      {modes.includes("terminal") && (
-        <button
-          className={cx(mode === "terminal" && "on")}
-          aria-pressed={mode === "terminal"}
-          onClick={() => onMode("terminal")}
-          title="Shells in this folder (Ctrl+` from anywhere; Shift+←/→ steps through the modes)"
-        >
-          Terminal
-        </button>
-      )}
       {modes.includes("board") && (
         <button
           className={cx(mode === "board" && "on")}
           aria-pressed={mode === "board"}
           onClick={() => onMode("board")}
-          title="The repository's tickets, each with an agent at every stage (Shift+←/→ steps through the modes)"
+          title="Board: the repository's tickets, each with an agent at every stage (Shift+←/→ steps through the modes)"
         >
-          Board
+          <IconBoard size={14} />
+          <span className="mode-name">Board</span>
+        </button>
+      )}
+      {modes.includes("diff") && (
+        <button
+          className={cx(mode === "diff" && "on")}
+          aria-pressed={mode === "diff"}
+          onClick={() => onMode("diff")}
+          title={`Diff: the changes (Shift+←/→ steps through the modes)${uncommitted ? ` - ${uncommitted} file${uncommitted === 1 ? "" : "s"} uncommitted` : ""}`}
+        >
+          <IconDiff size={14} />
+          <span className="mode-name">Diff</span>
+          {uncommitted > 0 && <span className="seg-count">{uncommitted}</span>}
+        </button>
+      )}
+      <button
+        className={cx(mode === "code" && "on")}
+        aria-pressed={mode === "code"}
+        onClick={() => onMode("code")}
+        title="Files: every file, one at a time (Shift+←/→ steps through the modes)"
+      >
+        <IconFile size={14} />
+        <span className="mode-name">Files</span>
+      </button>
+      {modes.includes("terminal") && (
+        <button
+          className={cx(mode === "terminal" && "on")}
+          aria-pressed={mode === "terminal"}
+          onClick={() => onMode("terminal")}
+          title="Terminal: shells in this folder (Ctrl+` from anywhere; Shift+←/→ steps through the modes)"
+        >
+          <IconShell size={14} />
+          <span className="mode-name">Terminal</span>
         </button>
       )}
     </div>

@@ -2916,7 +2916,7 @@ export function HelpOverlay({ onClose }) {
     [
       "Anywhere",
       [
-        ["Shift+← / Shift+→", "Previous / next mode: Diff, Files, Agent, Terminal (with text selected, they extend it; in a terminal, unless what runs there is full screen or uses the mouse)"],
+        ["Shift+← / Shift+→", "Previous / next mode: Agent, Board, Diff, Files, Terminal (with text selected, they extend it; in a terminal, unless what runs there is full screen or uses the mouse)"],
         ["Ctrl+`", "The Terminal view; from it, back to where you were"],
         [`${modKey}+P`, "Go to file"],
         [`${modKey}+K`, `Search definitions and text (also ${modKey}+Shift+F)`],

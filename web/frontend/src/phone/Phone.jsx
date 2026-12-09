@@ -22,10 +22,10 @@ import { closeTask, startTask } from "../tasks.js";
 
 const TABS = [
   { id: "agent", label: "Agent", icon: "spark" },
+  { id: "board", label: "Board", icon: "note" },
   { id: "diff", label: "Diff", icon: "diff" },
   { id: "files", label: "Files", icon: "file", on: "fileOn" },
   { id: "terminal", label: "Terminal", icon: "terminal" },
-  { id: "board", label: "Board", icon: "note" },
   { id: "comments", label: "Comments", icon: "comment", on: "commentOn" },
 ];
 

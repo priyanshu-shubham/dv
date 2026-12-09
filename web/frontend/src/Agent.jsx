@@ -5089,9 +5089,10 @@ export function SessionList({
       </div>
       <div className="sidebar-foot">
         <span className="dim session-count">
-          {sessions.length} session{sessions.length === 1 ? "" : "s"}
+          <span>
+            {sessions.length} session{sessions.length === 1 ? "" : "s"}
+          </span>
         </span>
-        <span className="spacer" />
         <PlanUsage usage={usage} />
       </div>
     </>
@@ -5102,9 +5103,27 @@ export function SessionList({
 // plan; nothing while no plan reports its limits.
 export function PlanUsage({ usage }) {
   const plans = (usage || []).filter((u) => u.limits);
+  const slots = 2 + Math.max(0, ...plans.map((u) => slotsOf(u.limits).extra.length));
+  const ref = useRef(null);
+  // Too wide for its foot even with the bars at their least, it drops them.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const foot = el?.parentElement;
+    if (!foot) return;
+    const fit = () => {
+      delete el.dataset.tight;
+      const cs = getComputedStyle(foot);
+      const room = foot.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+      if (el.getBoundingClientRect().width > room) el.dataset.tight = "";
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(foot);
+    return () => ro.disconnect();
+  }, [usage]);
   if (!plans.length) return null;
   return (
-    <span className="plan-usage" style={{ "--slots": 2 + Math.max(0, ...plans.map((u) => slotsOf(u.limits).extra.length)) }}>
+    <span className="plan-usage" ref={ref} style={{ "--slots": slots }}>
       {plans.map((u) => {
         const { first, extra } = slotsOf(u.limits);
         return (

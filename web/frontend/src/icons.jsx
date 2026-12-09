@@ -114,6 +114,8 @@ export const IconPad = svg(
 );
 export const IconEdit = svg(<path d="M10.5 3l2.5 2.5L6 12.5H3.5V10zM9 4.5L11.5 7" />, { stroke: true });
 export const IconShell = svg(<path d="M2.5 3.5L7 8l-4.5 4.5M8.5 12.5h5" />, { stroke: true });
+export const IconDiff = svg(<path d="M8 2.5v7M4.5 6h7M4.5 13h7" />, { stroke: true });
+export const IconBoard = svg(<><path d="M2 2.5h12" /><rect x="2" y="5.5" width="4" height="8" rx="1" /><rect x="10" y="5.5" width="4" height="4.5" rx="1" /></>, { stroke: true });
 export const IconBell = svg(<path d="M4 10.3V7a4 4 0 0 1 8 0v3.3l1.2 1.2H2.8zM6.7 14a1.5 1.5 0 0 0 2.6 0" />, { stroke: true });
 
 // The agents' own marks, from simple-icons (CC0): Claude's, and OpenAI's for Codex.
@@ -126,12 +128,15 @@ export const IconCodex = svg(
   { viewBox: "0 0 24 24" },
 );
 
-// Antigravity's: a plain arch of dv's own, as its mark has no free copy.
-export const IconAntigravity = svg(<path d="M2.5 13.5L8 2.5l5.5 11M5.2 9.5h5.6" />, { stroke: true });
+// Gemini's (simple-icons), standing in for Antigravity, whose own has no free copy.
+export const IconGemini = svg(
+  <path d="M11.04 19.32Q12 21.51 12 24q0-2.49.93-4.68.96-2.19 2.58-3.81t3.81-2.55Q21.51 12 24 12q-2.49 0-4.68-.93a12.3 12.3 0 0 1-3.81-2.58 12.3 12.3 0 0 1-2.58-3.81Q12 2.49 12 0q0 2.49-.96 4.68-.93 2.19-2.55 3.81a12.3 12.3 0 0 1-3.81 2.58Q2.49 12 0 12q2.49 0 4.68.96 2.19.93 3.81 2.55t2.55 3.81" />,
+  { viewBox: "0 0 24 24" },
+);
 
 // AgentIcon is the mark of the agent a session, request or activity is with.
 export function AgentIcon({ agent, size, className }) {
   const kind = agent === "codex" || agent === "agy" ? agent : "claude";
-  const Icon = { codex: IconCodex, agy: IconAntigravity, claude: IconClaude }[kind];
+  const Icon = { codex: IconCodex, agy: IconGemini, claude: IconClaude }[kind];
   return <Icon size={size} className={`agent-icon ${kind}${className ? " " + className : ""}`} />;
 }

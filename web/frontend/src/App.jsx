@@ -69,8 +69,8 @@ const NO_FILES = [];
 const RECENT_FILES = 10;
 const NO_ATTACHED = [];
 const NO_ATTACHED_BY = {};
-const MODES = ["diff", "code", "agent", "terminal", "board"];
-const FOLDER_MODES = ["code", "agent", "terminal"];
+const MODES = ["agent", "board", "diff", "code", "terminal"];
+const FOLDER_MODES = ["agent", "code", "terminal"];
 
 // dialogUp is a dialog over the page, which has the keys; a board ticket's is
 // not one here, being worked in as a view is, and a file or search opens over it.
@@ -194,8 +194,7 @@ export default function App() {
   // A folder outside git has nothing to diff, so it opens on its files.
   const folder = meta?.git === false;
   const modes = useMemo(() => (folder ? FOLDER_MODES : MODES).filter((m) => m !== "terminal" || meta?.terminal), [folder, meta?.terminal]);
-  // The phone app's home is Agent.
-  const [modePicked, setMode] = usePersisted("mode", phoneApp ? "agent" : "diff", { folder: true });
+  const [modePicked, setMode] = usePersisted("mode", "agent", { folder: true });
   const mode = folder && modePicked === "diff" ? "code" : modePicked;
   const modeRef = useRef(mode);
   modeRef.current = mode;
