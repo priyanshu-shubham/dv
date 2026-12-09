@@ -409,11 +409,11 @@ export function useNotices({ looking, asking: askOpen, desktop, review, open, go
       const where = own ? session : `${n.place}: ${session}`;
       // A command an action ran has no session, only its output in its folder;
       // nor does one run in a terminal.
-      // The board's opens the board, which says what it needs.
+      // The board's opens its ticket, or the board, which says what it needs.
       const goThere = () => {
-        if (n.board && own) now.current.board?.();
+        if (n.board && own) now.current.board?.(n.ticket);
         else if (n.board) {
-          sessionStorage.setItem(BOARD_KEY, "1");
+          sessionStorage.setItem(BOARD_KEY, n.ticket || "1");
           location.href = `/${n.folder}/`;
         } else if (n.session) own ? now.current.open(n.session) : now.current.go(n.folder, n.session);
         else if (own) n.action ? now.current.output(n.action) : n.terminal && now.current.terminal(n.terminal);
@@ -452,7 +452,7 @@ export function useNotices({ looking, asking: askOpen, desktop, review, open, go
       toasted.current.set(n.id, n.kind);
       if (onScreen) continue;
       const actions = n.board
-        ? [{ label: "Open board", primary: asking, opens: true, run: goThere }]
+        ? [{ label: n.ticket ? "Open ticket" : "Open board", primary: asking, opens: true, run: goThere }]
         : !n.session
         ? own
           ? n.action

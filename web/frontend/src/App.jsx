@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { api } from "./api.js";
 import Header, { AUTO, CommitNote, PRESETS, prBase, usePR } from "./Header.jsx";
 import { CommitLog } from "./Commits.jsx";
-import Sidebar, { CommentsPanel } from "./Sidebar.jsx";
+import Sidebar, { AskPanel } from "./Sidebar.jsx";
 import { NO_FILTER } from "./PathFilter.jsx";
 import FileDiff, { cssId, unshownBody } from "./FileDiff.jsx";
 import CodeView from "./CodeView.jsx";
@@ -23,7 +23,8 @@ import { Notices, say, useAppBadge, useHubActivity, useNotices, useUnseen, waiti
 import { HeldSecrets, SecretHover } from "./Secrets.jsx";
 import { pushable, subscribe, usePush } from "./phone/push.js";
 import { AttachTarget } from "./Threads.jsx";
-import { noteText } from "./Notes.jsx";
+import { withPane } from "./Panes.jsx";
+import { lookingAt } from "./looking.js";
 import { compareTreePaths, sortTreePaths } from "./tree.js";
 import { mapLine, newLineFor, plainDiff } from "./hunks.js";
 import { captureAnchor, restoreAnchor, useVersionPoll } from "./live.js";
@@ -109,7 +110,6 @@ export default function App() {
   // Show all pauses the filters rather than clearing them, so they come back
   // as they were. Editing one, or a new page, turns them back on.
   const [filtersPaused, setFiltersPaused] = useState(false);
-  const [notesPaused, setNotesPaused] = useState(false);
   const [sideWidth, setSideWidth] = usePersisted("sidebarWidth", 0); // 0: the stylesheet's default
 
   // Per-file view state. "I've read this" is a claim about one comparison, so
@@ -161,11 +161,10 @@ export default function App() {
   const [showCode, setShowCode] = useState(0);
   const phoneRef = useRef(phoneApp);
   phoneRef.current = phoneApp;
-  const [commentsOpen, setCommentsOpen] = usePersisted("commentsOpen", false, { folder: true });
-  const showComments = commentsOpen;
-  const showPanel = setCommentsOpen;
-  const [commentsWidth, setCommentsWidth] = usePersisted("commentsWidth", 0); // 0: the stylesheet's default
-  const [panelTab, setPanelTab] = usePersisted("panelTab", "comments");
+  // The phone's Comments tab; the desktop's comments are a pane of the sidebar.
+  const [phoneComments, setPhoneComments] = usePersisted("commentsOpen", false, { folder: true });
+  const [askOpen, setAskOpen] = usePersisted("askOpen", false, { folder: true });
+  const [askWidth, setAskWidth] = usePersisted("askWidth", 0); // 0: the stylesheet's default
   // The Ask panel's conversation, out of the session list: "" until the first
   // question, and again after a new one. Kept by folder, so going to another
   // of the hub's and back, or a reload, finds it. askNow is a question asked
@@ -174,15 +173,13 @@ export default function App() {
   const [askNow, setAskNow] = useState(null);
   const [askFocus, setAskFocus] = useState(0);
   const [askSettings] = useAskSettings();
-  const askShown = showComments && panelTab === "ask";
-  // The pad has a button of its own, so the comments' one turns back to the tab before it.
-  const padShown = showComments && panelTab === "pad";
-  const panelBefore = useRef("comments");
-  if (panelTab !== "pad") panelBefore.current = panelTab;
+  const askShown = askOpen && !phoneApp;
+  // The key of the Looking at chip taken out of the Ask box, until the view moves on.
+  const [lookingOff, setLookingOff] = useState("");
+  const [panes, setPanes] = usePersisted("sidePanes", {});
   const [padFocus, setPadFocus] = useState(0);
   const padFrom = useRef(null);
-  const [notes, setNotes] = useState({ notes: [], path: "" });
-  const [newNote, setNewNote] = useState(false);
+  const [phonePad, setPhonePad] = useState(false);
 
   const hovered = useRef(null); // { path, side, line } under the cursor
   const scrollRef = useRef(null);
@@ -210,11 +207,35 @@ export default function App() {
   const [board, loadBoard, boardError] = useBoard(mode === "board" && !phoneApp);
   const [ticketOpen, setTicketOpen] = useState(null);
   const [ticketSession, setTicketSession] = useState(null); // the session the open ticket shows
+  const [ticketView, setTicketView] = useState(null); // { view, agent, sid }: where in the open ticket the reader is
   // A ticket is a dialog over the board alone: going anywhere else, as a
   // notice or a link to a session takes you, closes it.
   useEffect(() => {
     if (mode !== "board") setTicketOpen(null);
   }, [mode]);
+  // A ticket open is a step in the browser's history, so Back, or a mouse's
+  // back button, returns to the board. The phone app keeps history its own way.
+  const ticketPushed = useRef(false);
+  useEffect(() => {
+    if (phoneApp) return;
+    if (ticketOpen && !ticketPushed.current) {
+      history.pushState({ dvTicket: ticketOpen }, "");
+      ticketPushed.current = true;
+    } else if (ticketOpen) history.replaceState({ dvTicket: ticketOpen }, "");
+    else if (ticketPushed.current) {
+      ticketPushed.current = false;
+      if (history.state?.dvTicket) history.back();
+    }
+  }, [ticketOpen, phoneApp]);
+  useEffect(() => {
+    const onPop = () => {
+      if (!ticketPushed.current || history.state?.dvTicket) return;
+      ticketPushed.current = false;
+      setTicketOpen(null);
+    };
+    addEventListener("popstate", onPop);
+    return () => removeEventListener("popstate", onPop);
+  }, []);
   // A ticket open has Go to file and Search look in its worktree.
   const boardLook = useMemo(() => {
     const t = mode === "board" && ticketOpen && board?.tickets?.find((x) => x.id === ticketOpen);
@@ -299,7 +320,6 @@ export default function App() {
   // reloads whichever moved.
   const threadsAt = useRef("");
   const viewedAt = useRef("");
-  const notesAt = useRef("");
 
   const loadThreads = useCallback(() => {
     api
@@ -310,49 +330,6 @@ export default function App() {
       })
       .catch(() => {});
   }, []);
-
-  // Notes change on screen before the server has them, so a load that a
-  // change overtook is dropped, as the viewed marks' are.
-  const notesWrites = useRef(0);
-  const loadNotes = useCallback(() => {
-    const writes = notesWrites.current;
-    api
-      .notes()
-      .then((r) => {
-        if (writes !== notesWrites.current) return;
-        notesAt.current = r.version;
-        setNotes({ notes: r.notes || [], path: r.path });
-      })
-      .catch(() => {});
-  }, []);
-  useEffect(loadNotes, [loadNotes]);
-  const changeNotes = useCallback(
-    async (change, write) => {
-      notesWrites.current++;
-      if (change) setNotes((s) => ({ ...s, notes: change(s.notes) }));
-      try {
-        return await write();
-      } finally {
-        notesWrites.current++;
-        loadNotes();
-      }
-    },
-    [loadNotes],
-  );
-  const addNote = useCallback((note) => changeNotes(null, () => api.addNote(note)), [changeNotes]);
-  const patchNote = useCallback(
-    (note, patch) => changeNotes((list) => list.map((n) => (n.id === note.id ? { ...n, ...patch } : n)), () => api.patchNote(note.id, patch)),
-    [changeNotes],
-  );
-  // Gone at once, with a way back while the notice lasts.
-  const deleteNote = useCallback(
-    (note) =>
-      changeNotes((list) => list.filter((n) => n.id !== note.id), () => api.deleteNote(note.id)).then(
-        () => say("Note deleted", note.title, [{ label: "Undo", primary: true, run: () => addNote(note).catch((e) => say("Could not put the note back", e.message)) }]),
-        (e) => say("Could not delete the note", e.message),
-      ),
-    [changeNotes, addNote],
-  );
 
   // Read the current set through a ref so callbacks keep one identity for the
   // life of the page; every memoised file section depends on that.
@@ -402,13 +379,9 @@ export default function App() {
         viewedAt.current = v.viewed;
         loadViewed();
       }
-      if (v.notes !== notesAt.current) {
-        notesAt.current = v.notes;
-        loadNotes();
-      }
       followPrefs(v.prefs);
     },
-    [loadThreads, loadViewed, loadNotes],
+    [loadThreads, loadViewed],
   );
 
   // Live updates. versionRef is the repository fingerprint the diff on screen
@@ -1205,6 +1178,8 @@ export default function App() {
   const switchMode = useCallback(
     (next, at) => {
       const from = modeRef.current;
+      // Board again, from a ticket, is the way back to the board.
+      if (next === from && next === "board") return setTicketOpen(null);
       if (next === from) return;
       if ([next, from].some((m) => m === "agent" || m === "terminal" || m === "board")) return setMode(next);
       const a = at || captureAnchor(from === "diff" ? scrollRef.current : codeRef.current);
@@ -1535,6 +1510,19 @@ export default function App() {
     const t = setInterval(() => document.hidden || loadSessions(), 2500);
     return () => clearInterval(t);
   }, [mode, loadSessions]);
+  // The sidebar's Usage pane is in every mode, so elsewhere the limits are
+  // looked at now and then; the first ask only sets dv off fetching them.
+  const usageTries = useRef(0);
+  const noUsage = !agent.usage && !agent.codex?.usage && !agent.agy?.usage;
+  useEffect(() => {
+    if (mode === "agent" || phoneApp) return;
+    if (noUsage && usageTries.current < 3) {
+      const t = setTimeout(() => (usageTries.current++, loadSessions()), 3000);
+      return () => clearTimeout(t);
+    }
+    const t = setInterval(() => document.hidden || loadSessions(), 60e3);
+    return () => clearInterval(t);
+  }, [mode, phoneApp, noUsage, agent, loadSessions]);
   // The models come from asking Claude Code, which the first load sets off.
   useEffect(() => {
     // The board picks its reviewers' models from the same list.
@@ -1703,19 +1691,10 @@ export default function App() {
       run: () => startTask().catch((e) => say("Could not start a task", e.message)),
     },
     meta?.task && { id: "close-task", name: "Close task", note: "Its sessions stop, and its folder is deleted", run: endTask },
-    // Open, each closes the panel, as the header's button does; else it turns to them.
-    ...[
-      ["comments", "comments", "The comments in the review"],
-      ["notes", "notes", "The repository's notes, shared by its worktrees"],
-      ["pad", "pad", "Your scratch pad, the same in every folder", !phoneApp && (isMac ? "⌥P" : "Alt+P")],
-      // A phone has no room beside the code.
-      !phoneApp && ["ask", "Ask", "Questions about the code, answered beside it"],
-    ].filter(Boolean).map(([tab, what, note, keys]) => {
-      const shown = showComments && panelTab === tab;
-      const open = () => (tab === "pad" ? openPad() : (setPanelTab(tab), showPanel(true)));
-      return { id: tab, name: `${shown ? "Close" : "Open"} ${what}`, note, keys, run: () => (shown ? showPanel(false) : open()) };
-    }),
-    { id: "new-note", name: "New note", note: "For later, on the repository's list", run: () => (setPanelTab("notes"), setNewNote(true), showPanel(true)) },
+    { id: "comments", name: phoneApp && phoneComments ? "Close comments" : "Open comments", note: "The comments in the review", run: () => openComments() },
+    { id: "pad", name: "Open pad", note: "Your scratch pad, the same in every folder", keys: !phoneApp && (isMac ? "⌥P" : "Alt+P"), run: () => openPad() },
+    // A phone has no room beside the code.
+    !phoneApp && { id: "ask", name: `${askOpen ? "Close" : "Open"} Ask`, note: "Questions about what you are looking at, answered beside it", run: () => setAskOpen((o) => !o) },
     ...(comparing
       ? PRESETS.filter((p) => p.kind !== scope.kind).map((p) => ({
           id: "scope-" + p.kind,
@@ -1848,29 +1827,37 @@ export default function App() {
 
   // Leaving the pad puts the reader back in the box they were typing in, the
   // message box mostly.
+  const setPane = useCallback((m, id, patch) => setPanes((p) => withPane(p, m, id, patch)), [setPanes]);
   const openPad = useCallback(() => {
+    if (phoneApp) return setPhonePad(true);
     padFrom.current = isTyping(document.activeElement) ? document.activeElement : null;
-    setPanelTab("pad");
-    showPanel(true);
+    setPane(mode, "pad", { folded: false });
     setPadFocus((n) => n + 1);
-  }, [setPanelTab, showPanel]);
+  }, [phoneApp, mode, setPane]);
   const leavePad = useCallback(() => {
-    showPanel(false);
+    setPane(mode, "pad", { folded: true });
     if (padFrom.current?.isConnected) padFrom.current.focus();
     padFrom.current = null;
-  }, [showPanel]);
+  }, [mode, setPane]);
+  // Comments are the Diff's and Files', so from elsewhere they open in the Diff.
+  const openComments = useCallback(() => {
+    if (phoneApp) return setPhoneComments((o) => !o);
+    const to = mode === "diff" || mode === "code" ? mode : modes.includes("diff") ? "diff" : "code";
+    if (to !== mode) switchMode(to);
+    setPane(to, "comments", { folded: false });
+  }, [phoneApp, mode, modes, switchMode, setPane, setPhoneComments]);
   // Alt+P, from the message box too, goes to the pad, and from it back.
   useEffect(() => {
     const onKey = (e) => {
       if (e.code !== "KeyP" || !e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
       if (document.querySelector(".backdrop, .prompt-backdrop:not([hidden])")) return;
       e.preventDefault();
-      if (padShown && e.target.closest?.(".pad")) leavePad();
+      if (e.target.closest?.(".pad")) leavePad();
       else openPad();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [padShown, openPad, leavePad]);
+  }, [openPad, leavePad]);
 
   // Given a tmux session, the terminal opens on it.
   const newTerminal = useCallback(
@@ -1894,12 +1881,15 @@ export default function App() {
   // openTerminal shows one, as its notice asks; showTerm tells the phone app
   // to open its screen.
   const [showTerm, setShowTerm] = useState(0);
-  // The board, as a board notice opens it: no ticket in particular.
-  const openBoard = useCallback(() => {
-    setStack([]);
-    setTicketOpen(null);
-    switchMode("board");
-  }, [switchMode]);
+  // The board, as a board notice opens it: on the ticket it is about, if any.
+  const openBoard = useCallback(
+    (ticket) => {
+      setStack([]);
+      setTicketOpen(ticket || null);
+      switchMode("board");
+    },
+    [switchMode],
+  );
   const openTerminal = useCallback(
     (id) => {
       setTermId(id);
@@ -1979,10 +1969,7 @@ export default function App() {
   const openNoticed = (id) => {
     setPromptOpen(false);
     // The Ask panel's conversation is in the panel, not the list.
-    if (id === askId) {
-      setPanelTab("ask");
-      return showPanel(true);
-    }
+    if (id === askId) return setAskOpen(true);
     selectSession(id);
     switchMode("agent");
     setShowSession((n) => n + 1);
@@ -2002,7 +1989,7 @@ export default function App() {
     open: openNoticed,
     output: (id) => openOverlay({ type: "output", id }),
     terminal: openTerminal,
-    board: () => openBoard(),
+    board: openBoard,
   });
   // A command's notification that opened the page shows its output; a
   // terminal's, the terminal.
@@ -2015,7 +2002,7 @@ export default function App() {
     if (term) openTerminal(term);
     const board = sessionStorage.getItem(BOARD_KEY);
     sessionStorage.removeItem(BOARD_KEY);
-    if (board) openBoard();
+    if (board) openBoard(board === "1" ? null : board);
   }, []);
   // Desktop notifications are the browser's to allow, asked when turned on.
   // Hooks are asked after with the sessions, but Settings opens in any mode.
@@ -2052,7 +2039,7 @@ export default function App() {
     if (!sw) return;
     const onMessage = (e) => {
       if (e.data?.type !== "dv:open") return;
-      if (e.data.board) openBoard();
+      if (e.data.board) openBoard(e.data.ticket);
       else if (e.data.action) openOverlay({ type: "output", id: e.data.action });
       else if (e.data.terminal) openTerminal(e.data.terminal);
       else if (e.data.session && !phoneApp) openNotified.current(e.data.session);
@@ -2156,12 +2143,11 @@ export default function App() {
   const askAbout = useCallback(
     (a, question = "") => {
       addAttached(a, askId || "ask");
-      setPanelTab("ask");
-      showPanel(true);
+      setAskOpen(true);
       if (question.trim()) setAskNow({ text: question, n: Date.now() + Math.random() });
       else setAskFocus((n) => n + 1);
     },
-    [addAttached, askId, setPanelTab, showPanel],
+    [addAttached, askId, setAskOpen],
   );
   // The Ask panel sits beside the code, which a phone has no room for.
   const attachTarget = useMemo(
@@ -2222,7 +2208,6 @@ export default function App() {
     },
     [attachTo, openAdded, setAgentId, switchMode],
   );
-  const sendNote = useCallback((note, to) => sendText(noteText(note), to), [sendText]);
   // Discarding is offered where the diff is your uncommitted work, the working
   // tree against the last commit: elsewhere it would undo something else.
   const uncommitted = diff?.scope?.kind === "working" || diff?.scope?.picked === "working";
@@ -2393,7 +2378,7 @@ export default function App() {
       if (mod || e.altKey) return;
       // The Agent view has keys of its own; these few mean the same there.
       if (mode === "agent" && !["?", "u", "w"].includes(e.key)) return;
-      if (mode === "terminal" && e.key !== "?") return;
+      if ((mode === "terminal" || mode === "board") && e.key !== "?") return;
 
       // A step between files goes through the changed ones. In Code mode it
       // starts from the open file, which need not be one of them.
@@ -2684,12 +2669,14 @@ export default function App() {
   };
   // A ticket's agent, talked to from the ticket: the Ask panel's docked view,
   // its keys left to the board.
-  const boardSession = (sid) => (
+  const boardSession = (sid, empty) => (
     <AgentView
       {...agentProps}
       key={sid}
       docked
       replies
+      empty={empty}
+      takeFocus={false}
       id={sid}
       session={agent.sessions.find((x) => x.id === sid)}
       attached={attachedLive[sid] || NO_ATTACHED}
@@ -2703,31 +2690,38 @@ export default function App() {
   );
 
   const commentsProps = {
-    tab: panelTab,
-    onTab: setPanelTab,
-    padFocus,
-    notes: {
-      ...notes,
-      composing: newNote,
-      onComposing: setNewNote,
-      onAdd: addNote,
-      onPatch: patchNote,
-      onDelete: deleteNote,
-      onSend: sendNote,
-      paused: notesPaused,
-      onPaused: setNotesPaused,
-    },
     threads,
-    commentsPath: meta?.commentsPath || "",
     onJump: (thread) => onThreadAction({ type: "jump", thread }),
     onThreadAction,
     onAttach: (thread, to) => attach({ kind: "thread", threadId: thread.id }, to),
     onSend: sendThreads,
     onDelete: deleteThreads,
+  };
+  const askAttached = attachedLive[askId || "ask"] || NO_ATTACHED;
+  const boardTicket = mode === "board" && ticketOpen && board?.tickets?.find((x) => x.id === ticketOpen);
+  const looking =
+    askShown &&
+    lookingAt({
+      mode,
+      diff,
+      files: diff?.files || NO_FILES,
+      currentPath,
+      codePath,
+      diffRoot: scrollRef.current,
+      codeRoot: codeRef.current,
+      threads,
+      scopeTicket: shownTicketT && { ...shownTicketT, worktreePath: worktreeAt(shownTicketT) },
+      ticket: boardTicket && { ...boardTicket, worktreePath: worktreeAt(boardTicket) },
+      ticketView: ticketView?.id === ticketOpen ? ticketView : null,
+      session: agent.sessions.find((s) => s.id === agentId),
+      term: terms?.find((t) => t.id === termId),
+    });
+  const askBox = looking && looking.key !== lookingOff ? [looking, ...askAttached] : askAttached;
+  const askProps = {
     // Over the sidebar on the right, the two are one column, one width.
     widthVar: sideRight ? "--side-w" : "--comments-w",
-    onWidth: sideRight ? setSideWidth : setCommentsWidth,
-    onClose: () => showPanel(false),
+    onWidth: sideRight ? setSideWidth : setAskWidth,
+    onClose: () => setAskOpen(false),
     ask: attachTarget.onAsk && (
       <AgentView
         docked
@@ -2739,9 +2733,9 @@ export default function App() {
         contextLines={contextLines}
         wrap={wrap}
         threads={threads}
-        attached={attachedLive[askId || "ask"] || NO_ATTACHED}
+        attached={askBox}
         onAttach={(a, to) => attach(a, to)}
-        onDetach={(key) => attachedFor(askId || "ask", (list) => list.filter((x) => x.key !== key))}
+        onDetach={(key) => (key === looking?.key ? setLookingOff(key) : attachedFor(askId || "ask", (list) => list.filter((x) => x.key !== key)))}
         onClearAttached={() => attachedFor(askId || "ask", () => [])}
         onRestoreAttached={(to, back) => attachedFor(to || "ask", (list) => [...back.filter((a) => !list.some((x) => x.key === a.key)), ...list])}
         onJump={(a) => (a.kind === "thread" ? onThreadAction({ type: "jump", thread: threads.find((t) => t.id === a.threadId) }) : goTo(a.file, a.start || 0))}
@@ -2765,6 +2759,7 @@ export default function App() {
         askPrompts={askSettings.prompts}
         onEndAsk={endAsk}
         onAskToAgent={askToAgent}
+        onHide={() => setAskOpen(false)}
       />
     ),
   };
@@ -2935,6 +2930,9 @@ export default function App() {
               mode,
               modes,
               onMode: switchMode,
+              // The ticket a notice opened, which the phone's board takes up.
+              ticket: phoneApp ? ticketOpen : null,
+              onTicketTaken: () => setTicketOpen(null),
               offline,
               diff,
               files,
@@ -2955,9 +2953,11 @@ export default function App() {
               endComposing: () => setComposing(null),
               threads,
               openComments: threads.filter((t) => !t.resolved).length,
-              commentsOn: showComments,
-              onComments: showPanel,
+              commentsOn: phoneComments,
+              onComments: setPhoneComments,
               commentsProps,
+              padOn: phonePad,
+              onPad: setPhonePad,
               agent,
               agentProps,
               agentVisited,
@@ -3026,11 +3026,8 @@ export default function App() {
         pr={pr}
         onReviewPR={meta?.git && meta.remote ? () => openOverlay({ type: "review-pr" }) : null}
         onActions={() => openOverlay({ type: "actions" })}
-        comments={threads.filter((t) => !t.resolved).length}
-        commentsOn={showComments && !padShown}
-        onComments={() => (padShown ? setPanelTab(panelBefore.current) : setCommentsOpen((o) => !o))}
-        padOn={padShown}
-        onPad={() => (padShown ? leavePad() : openPad())}
+        askOn={askShown}
+        onAsk={attachTarget.onAsk ? () => setAskOpen((o) => !o) : null}
         onCloseTask={meta?.task ? endTask : null}
         onFinishWorktree={finishWorktree}
         onLog={openLog}
@@ -3038,8 +3035,8 @@ export default function App() {
       />
 
       <div
-        className={cx("main", sideRight && "side-right", showComments && "with-comments")}
-        style={{ ...(sideWidth && { "--side-w": sideWidth + "px" }), ...(commentsWidth && { "--comments-w": commentsWidth + "px" }) }}
+        className={cx("main", sideRight && "side-right", askShown && "with-comments")}
+        style={{ ...(sideWidth && { "--side-w": sideWidth + "px" }), ...(askWidth && { "--comments-w": askWidth + "px" }) }}
       >
         <Sidebar
           meta={meta}
@@ -3055,6 +3052,12 @@ export default function App() {
           files={mode === "code" ? explorer : files}
           onOpenIgnored={listIgnored}
           threads={threads}
+          panes={panes}
+          onPanes={setPanes}
+          comments={commentsProps}
+          commentsPath={meta?.commentsPath || ".dv/comments.json"}
+          usage={planUsage}
+          padFocus={padFocus}
           activePath={mode === "code" ? codePath : currentPath}
           viewed={viewed}
           onSelect={mode === "code" ? openCode : jumpToFile}
@@ -3073,7 +3076,6 @@ export default function App() {
           agent={{
             sessions: agent.sessions,
             available: agent.available,
-            usage: planUsage,
             activeId: agentId,
             added: attachedLive,
             board: agent.board,
@@ -3090,7 +3092,7 @@ export default function App() {
             onSettle: settleSession,
             onRename: (id, title) => api.agentRename(id, title).then(loadSessions, (e) => say("Could not rename the session", e.message)),
           }}
-          board={{ board, openId: ticketOpen, onOpen: setTicketOpen, usage: planUsage }}
+          board={{ board, openId: ticketOpen, onOpen: setTicketOpen }}
           guide={guided && mode === "diff" && !phoneApp && <Guide t={guided.t} guide={guided.guide} step={guideStep} onStep={setGuideStep} />}
           terminal={{
             terms,
@@ -3138,6 +3140,7 @@ export default function App() {
             models={agents[""].models}
             session={boardSession}
             onLooking={setTicketSession}
+            onView={setTicketView}
             onOpenFile={goTo}
             onSymbol={onSymbol}
             onOpenCode={(range, builder, step, ticket) => {
@@ -3150,7 +3153,7 @@ export default function App() {
             }}
           />
         )}
-        {showComments && <CommentsPanel {...commentsProps} />}
+        {askShown && askProps.ask && <AskPanel {...askProps} />}
       </div>
 
       {overlays}

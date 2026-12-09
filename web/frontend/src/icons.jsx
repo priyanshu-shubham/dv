@@ -63,6 +63,10 @@ export const IconTrash = svg(
   <path d="M2 4.5h12M6 4.5V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5M3.5 4.5l.6 8.6a1.5 1.5 0 0 0 1.5 1.4h4.8a1.5 1.5 0 0 0 1.5-1.4l.6-8.6M6.7 7.2v4.3M9.3 7.2v4.3" />,
   { stroke: true },
 );
+// A clipboard: work done by hand, a task rather than a change to the code.
+export const IconTask = svg(<path d="M6 2.5h4v2H6zM6 3.5H4.5a1 1 0 0 0-1 1V13a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1V4.5a1 1 0 0 0-1-1H10M6 8h4M6 10.5h2.5" />, { stroke: true });
+export const IconTaskDone = svg(<path d="M6 2.5h4v2H6zM6 3.5H4.5a1 1 0 0 0-1 1V13a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1V4.5a1 1 0 0 0-1-1H10M6 9.2l1.5 1.5 2.7-3" />, { stroke: true });
+export const IconArchive = svg(<path d="M2 3.5h12v2.5H2zM3 6v6.5A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5V6M6.5 8.5h3" />, { stroke: true });
 export const IconPlus = svg(<path d="M8 3.5v9M3.5 8h9" />, { stroke: true });
 export const IconMinus = svg(<path d="M3.5 8h9" />, { stroke: true });
 export const IconExpand = svg(<path d="M5 6.5L8 3.5l3 3M5 9.5l3 3 3-3" />, { stroke: true });

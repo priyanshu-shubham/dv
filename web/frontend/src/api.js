@@ -234,14 +234,6 @@ export const api = {
 
   threads: () => req("/api/threads"),
 
-  // notes: { notes, version, path }, the repository's, shared by its worktrees.
-  notes: () => req("/api/notes"),
-  // note: { title, body, status, priority, labels }, and to put one back, { author, createdAt }.
-  addNote: (note) => req("/api/notes", { method: "POST", body: JSON.stringify(note) }),
-  // patch: any of the fields addNote takes but the last two.
-  patchNote: (id, patch) => req(`/api/notes/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
-  deleteNote: (id) => req(`/api/notes/${encodeURIComponent(id)}`, { method: "DELETE" }),
-
   // board: { tickets, version, drives, templates, base }; drives is whether this dv runs its agents.
   board: () => req("/api/board"),
   // ticket: { ticket, docs: { ticket, plan } }.
@@ -250,6 +242,9 @@ export const api = {
   // patch: any of { title, request, templates, model }.
   patchTicket: (id, patch) => req(`/api/board/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
   deleteTicket: (id) => req(`/api/board/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  openChat: (id) => req(`/api/board/${encodeURIComponent(id)}/chats`, { method: "POST", body: "{}" }),
+  removeChat: (id, sid) => req(`/api/board/${encodeURIComponent(id)}/chats/${encodeURIComponent(sid)}`, { method: "DELETE" }),
+  startOver: (id) => req(`/api/board/${encodeURIComponent(id)}/start-over`, { method: "POST", body: "{}" }),
   // anyway starts a ticket out of the Inbox though what it waits for isn't merged.
   moveTicket: (id, stage, note = "", anyway = false) =>
     req(`/api/board/${encodeURIComponent(id)}/move`, { method: "POST", body: JSON.stringify({ stage, note, anyway }) }),
@@ -274,6 +269,9 @@ export const api = {
   askGuide: (id) => req(`/api/board/${encodeURIComponent(id)}/guide`, { method: "POST", body: "{}" }),
   // codeComments: [{ file, start, end, side, quote, text }], to the builder.
   codeComments: (id, comments) => req(`/api/board/${encodeURIComponent(id)}/code-comments`, { method: "POST", body: JSON.stringify({ comments }) }),
+  // boardPrompts: every prompt the board's agents get, for a made-up ticket:
+  // { parts: [{ key, name, note, text }], prompts: [{ key, name, note, segments: [{ text } | { part, block }] }] }.
+  boardPrompts: () => req("/api/board/prompts"),
   reviewPlan: (id) => req(`/api/board/${encodeURIComponent(id)}/plan-review`, { method: "POST", body: "{}" }),
   runRound: (id) => req(`/api/board/${encodeURIComponent(id)}/round`, { method: "POST", body: "{}" }),
   // image: { mediaType, data }, data in base64.

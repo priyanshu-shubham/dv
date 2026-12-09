@@ -39,7 +39,7 @@ type Manager struct {
 	Suggests func() bool
 	// Instructions is what dv adds to a session's own as it starts. Set once,
 	// as Suggests is.
-	Instructions func() string
+	Instructions func(id string) string
 	// CloseIdle is how long an open session may go without a message before
 	// it moves to Recent; 0 is never. Set once, as Suggests is.
 	CloseIdle func() time.Duration
@@ -662,11 +662,11 @@ func (m *Manager) Start(id string) error {
 	return err
 }
 
-func (m *Manager) instructions() string {
+func (m *Manager) instructions(id string) string {
 	if m.Instructions == nil {
 		return ""
 	}
-	return m.Instructions()
+	return m.Instructions(id)
 }
 
 func (m *Manager) newProc(id, cwd string, resume bool) *proc {
@@ -682,7 +682,7 @@ func (m *Manager) newProc(id, cwd string, resume bool) *proc {
 	p.wrote = func() { m.signal(id, true) }
 	p.named = func() string { return agentName(transcriptFiles(m.root)[id]) }
 	p.suggests = func() bool { return m.Suggests != nil && m.Suggests() }
-	p.instructions = m.instructions
+	p.instructions = func() string { return m.instructions(id) }
 	p.env = func() []string {
 		if m.Env == nil {
 			return nil

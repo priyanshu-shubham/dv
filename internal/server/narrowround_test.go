@@ -36,7 +36,7 @@ func TestARoundAfterACleanOneReadsOnlyWhatChanged(t *testing.T) {
 	if rd := lastRound(got); rd.Kind != "new" || rd.Since != settled || len(rd.Reviews) != 1 || rd.Templates != nil {
 		t.Fatalf("after a clean round: %+v", rd)
 	}
-	p := newWorkPrompt(got, "origin/main", settled)
+	p := newWorkPrompt(prompts{}, got, "origin/main", settled)
 	for _, want := range []string{settled[:12] + "..HEAD --not origin/main", "Round 1, F1: nil map", "fixed: made it", "dv ticket escalate"} {
 		if !strings.Contains(p, want) {
 			t.Fatalf("the prompt lacks %q:\n%s", want, p)

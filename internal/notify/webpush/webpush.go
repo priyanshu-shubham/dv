@@ -110,6 +110,7 @@ type message struct {
 	Action   string `json:"action,omitempty"`
 	Terminal string `json:"terminal,omitempty"`
 	Board    bool   `json:"board,omitempty"`
+	Ticket   string `json:"ticket,omitempty"`
 }
 
 // A message is held well inside the 4 KB a push service carries, as a
@@ -127,8 +128,10 @@ func messageOf(n notify.Notice) message {
 	if n.Folder != "" {
 		path += n.Folder + "/"
 	}
-	// The board's opens the board, which says what it needs.
-	if n.Board {
+	// The board's opens its ticket, or the board, which says what it needs.
+	if n.Board && n.Ticket != "" {
+		path += "?board=" + url.QueryEscape(n.Ticket)
+	} else if n.Board {
 		path += "?board"
 	} else if n.Session != "" {
 		path += "?session=" + url.QueryEscape(n.Session)
@@ -143,7 +146,7 @@ func messageOf(n notify.Notice) message {
 	} else if line != "" {
 		body = line
 	}
-	m := message{ID: n.ID, Kind: n.Kind, Title: clip(n.Title, titleChars), Body: body, URL: path, Folder: n.Folder, Session: n.Session, Action: n.Action, Terminal: n.Terminal, Board: n.Board}
+	m := message{ID: n.ID, Kind: n.Kind, Title: clip(n.Title, titleChars), Body: body, URL: path, Folder: n.Folder, Session: n.Session, Action: n.Action, Terminal: n.Terminal, Board: n.Board, Ticket: n.Ticket}
 	if n.Board {
 		m.Session = ""
 	}

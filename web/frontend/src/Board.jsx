@@ -10,8 +10,8 @@ import { usePref } from "./prefs.js";
 import { Modal, OFF_ON, Setting } from "./Overlays.jsx";
 import { MarkdownDocument, MarkdownPreview } from "./Preview.jsx";
 import { ModelPicker, Picker, prettyModel, useModelMenu } from "./Picker.jsx";
-import { filesIn, PlanUsage, readImage, Shown } from "./Agent.jsx";
-import { IconBranch, IconCheck, IconChevron, IconChevronDown, IconFilter, IconFullScreen, IconLock, IconOpenOut, IconPanelFold, IconPanelOpen, IconPlus, IconShrink, IconTrash, IconX } from "./icons.jsx";
+import { filesIn, readImage, Shown } from "./Agent.jsx";
+import { IconArchive, IconBack, IconBranch, IconCheck, IconChevron, IconChevronDown, IconFilter, IconLock, IconOpenOut, IconPanelFold, IconPanelOpen, IconPlus, IconSearch, IconTask, IconTaskDone, IconTrash, IconUndo, IconX, IconEdit } from "./icons.jsx";
 
 // The board: a repository's tickets, each taken from a rough request through
 // scope, plan, build and review to a merged pull request, with an agent at
@@ -63,15 +63,17 @@ const NO_BOARD = { tickets: [], drives: true, templates: [] };
 export function useBoard(active) {
   const [board, setBoard] = useState(NO_BOARD);
   const [error, setError] = useState("");
-  const load = useCallback(() => {
-    api.board().then(
-      (b) => {
-        setBoard({ ...b, tickets: b.tickets || [] });
-        setError("");
-      },
-      (e) => setError(e.message),
-    );
-  }, []);
+  const load = useCallback(
+    () =>
+      api.board().then(
+        (b) => {
+          setBoard({ ...b, tickets: b.tickets || [] });
+          setError("");
+        },
+        (e) => setError(e.message),
+      ),
+    [],
+  );
   useEffect(() => {
     if (!active) return;
     load();
@@ -84,12 +86,20 @@ export function useBoard(active) {
 // cardState is the one line a card says of where its ticket is, and whether
 // that waits on the reader.
 export function cardState(t, byId) {
+  if (t.task) {
+    if (t.stage === "merged") return { kind: "idle", text: "Done" };
+    const n = daysLeft(t);
+    if (n !== null && n <= 1 && !t.archived) return { kind: "needs", text: dueText(n) };
+    if (t.blocked?.length) return { kind: "blocked", text: `Waits for ${t.blocked.join(", ")}` };
+    return t.doing ? { kind: "idle", text: "Doing" } : null;
+  }
   // Merged, what's left for the reader is its follow-ups, filed or dismissed.
   if (t.stage === "merged") {
     const n = t.suggestions?.length || 0;
     if (n) return { kind: "needs", text: `${n} suggested follow-up${n === 1 ? "" : "s"} to decide` };
     return t.nothing ? { kind: "idle", text: "No change" } : null;
   }
+  if (t.moving) return { kind: "working", text: `Moving to ${LABEL[t.stage]}` };
   if (t.problem) return { kind: "problem", text: t.problem.split("\n")[0] };
   // A split ticket's scoper still answers its parts' questions, with the reader.
   if (t.asking) return { kind: "needs", text: "Waiting on your answer" };
@@ -113,10 +123,16 @@ export function cardState(t, byId) {
   if (t.blocked?.length) return { kind: "blocked", text: `Waits for ${t.blocked.join(", ")}` };
   if (t.stage === "inbox") return null;
   if (t.stage === "review" && t.merging && t.mergesAfter) return { kind: "ci", text: `Queued · merges after ${t.mergesAfter}` };
-  if (t.stage === "review") return t.merging ? { kind: "ci", text: t.risk === "low" ? "Low risk · merges when CI passes" : "Merges when CI passes" } : { kind: "needs", text: "Ready for your review" };
+  if (t.stage === "review") return t.merging ? { kind: "ci", text: "Merges when CI passes" } : { kind: "needs", text: "Ready for your review" };
   if (t.stage === "plan" && t.question) return { kind: t.working ? "working" : "idle", text: "The planner has the builder's question" };
   if (t.slice && t.question) return { kind: "idle", text: `${t.parent}'s planner has the builder's question` };
-  if (t.scopeQuestion) return { kind: "idle", text: t.stage === "plan" ? `${t.parent}'s scoper has the planner's question` : "The scoper has the planner's question" };
+  if (t.scopeQuestion) {
+    // A part waits in Plan while its parent's scoper answers.
+    const lent = t.stage !== "scope";
+    const on = lent ? byId[t.parent]?.owner === "scope" && byId[t.parent]?.working : t.working;
+    const who = lent ? `${t.parent}'s scoper` : "The scoper";
+    return { kind: on ? "working" : "idle", text: `${who} ${on ? "is answering" : "has"} the planner's question` };
+  }
   if (reviewing(t)) {
     const r = t.rounds[t.rounds.length - 1];
     const what = r.kind === "main" ? "Checking what the trunk brought in ·" : r.kind === "new" ? "Reviewing what changed since the last review ·" : `Agent review · round ${t.rounds.length}`;
@@ -127,6 +143,55 @@ export function cardState(t, byId) {
   return { kind: t.working ? "working" : "idle", text: t.status || (t.working ? "Working" : "Idle") };
 }
 
+// NEEDS are what a ticket can wait on the reader for, in the order the
+// sidebar lists them.
+const NEEDS = [
+  ["problem", "Something went wrong"],
+  ["answer", "Answer a question"],
+  ["due", "Due"],
+  ["approve", "Approve"],
+  ["review", "Review code"],
+  ["decide", "Decide"],
+];
+
+// DUE_SOON is how many days ahead a due day moves its ticket up the Inbox.
+const DUE_SOON = 3;
+
+// daysLeft is how many days a ticket has until it is due, by the reader's
+// calendar: 0 today, below it overdue; null with no due day.
+export function daysLeft(t) {
+  if (!t.due) return null;
+  const [y, m, d] = t.due.split("-").map(Number);
+  const now = new Date();
+  return Math.round((new Date(y, m - 1, d) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
+}
+
+export function dueText(n) {
+  if (n < 0) return `Overdue ${-n}d`;
+  if (n === 0) return "Due today";
+  if (n === 1) return "Due tomorrow";
+  return `Due in ${n}d`;
+}
+
+// openTask is a task not yet done, which a due day concerns.
+const openTask = (t) => t.task && t.stage !== "merged" && !t.archived;
+
+// needOf is what the ticket waits on the reader for, one of NEEDS, given its
+// card's state; "" when it doesn't.
+export function needOf(t, s) {
+  if (!needsYou(s) || t.archived) return "";
+  if (s.kind === "problem") return "problem";
+  if (t.asking) return "answer";
+  if (t.task) return "due";
+  if (t.ready && (t.stage === "scope" || t.stage === "plan")) return "approve";
+  if (t.stage === "review") return "review";
+  return "decide";
+}
+
+// waitingSince is when the ticket began to wait on the reader: handed over,
+// or come to their review; what it has waited for since, its age.
+export const waitingSince = (t) => (t.ready && t.readyAt) || (t.stage === "review" && t.stageAt) || t.stageAt || t.updatedAt;
+
 // worktreeAt is the ticket's worktree as a path from the repository's root,
 // "" before it has one.
 export const worktreeAt = (t) => (t.worktree ? t.worktree.slice(t.worktree.lastIndexOf("/.dv/") + 1) + "/" : "");
@@ -136,6 +201,7 @@ export const worktreeAt = (t) => (t.worktree ? t.worktree.slice(t.worktree.lastI
 export function earlyMove(t, stage) {
   if (!t.blocked?.length || INDEX[stage] <= INDEX[t.stage]) return "";
   const waits = `${t.id} waits for ${t.blocked.join(", ")}, which isn't merged.`;
+  if (t.task) return `${waits}\n\nMark it done anyway?`;
   if (t.stage === "inbox") return `${waits} Started now, its worktree is cut from trunk without those changes, and its agents are told so.\n\nStart it anyway?`;
   if (stage === "merged") return `${waits} Merged now, it lands on the trunk before them.\n\nMerge it anyway?`;
   const agent = ROLE_NAME[MOVE_STARTS[stage]]?.toLowerCase() || "agent";
@@ -189,12 +255,14 @@ function Thumbs({ images, onRemove }) {
 // in the ticket's documents, or dropped on them.
 function TicketImages({ t, drives, act }) {
   const images = (t.images || []).map((name) => ({ key: name, name, url: api.ticketImageURL(t.id, name) }));
-  if (!images.length && !drives) return null;
+  // Pasting or dropping works anywhere in the ticket; it is said only where the reader writes, the Inbox.
+  const hint = drives && t.stage === "inbox" && !t.archived;
+  if (!images.length && !hint) return null;
   return (
     <>
       <h4>Images</h4>
       <Thumbs images={images} onRemove={drives ? (img) => act(api.deleteTicketImage(t.id, img.name)) : null} />
-      {drives && <p className="board-muted">Paste a screenshot, or drop an image here.</p>}
+      {hint && <p className="board-muted">Paste a screenshot, or drop an image here.</p>}
     </>
   );
 }
@@ -377,23 +445,6 @@ export const PRIORITIES = [
 const RANK = Object.fromEntries(PRIORITIES.map(([k], i) => [k, i]));
 export const byPriority = (a, b) => RANK[a.priority || ""] - RANK[b.priority || ""];
 
-// quietLast puts the quiet tickets under the rest, each by priority, then in
-// the order filed.
-const quietLast = (list, byId) => {
-  const quiet = (t) => isQuiet(cardState(t, byId));
-  return [...list.filter((t) => !quiet(t)).sort(byPriority), ...list.filter(quiet).sort(byPriority)];
-};
-
-// mergedOrder is the Merged column's: what still needs the reader (follow-ups
-// to decide) first, then the latest merged. Priority is spent by then. A
-// ticket merged before stage times were kept goes by its last update.
-const mergedOrder = (list, byId) => {
-  const at = (t) => t.stageAt || t.updatedAt || "";
-  const latest = (a, b) => at(b).localeCompare(at(a));
-  const waits = (t) => needsYou(cardState(t, byId));
-  return [...list.filter(waits).sort(latest), ...list.filter((t) => !waits(t)).sort(latest)];
-};
-
 // PriorityIcon draws a priority as a scale of chevrons: three up for
 // urgent, two for high, one down for low; normal has none.
 // Normal draws an empty square, so a list of them lines up.
@@ -417,6 +468,26 @@ export const PriorityMark = ({ p }) =>
       <PriorityIcon p={p} size={14} />
     </span>
   ) : null;
+
+// DuePick is a task's due day, picked from the system's calendar.
+function DuePick({ t, drives, act }) {
+  const ref = useRef(null);
+  const n = daysLeft(t);
+  const label = t.due ? `Due ${new Date(`${t.due}T12:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" })}${openTask(t) ? ` · ${dueText(n).replace(/^Due /, "")}` : ""}` : "Due day";
+  return (
+    <span className="board-due-pick">
+      <button className={cx("mini", openTask(t) && n !== null && n <= 1 && "near")} disabled={!drives} title={drives ? "When it's due: you're told the day before" : undefined} onClick={() => ref.current?.showPicker?.()}>
+        {label}
+      </button>
+      <input ref={ref} type="date" tabIndex={-1} aria-hidden="true" value={t.due || ""} onChange={(e) => act(api.patchTicket(t.id, { due: e.target.value }))} />
+      {drives && t.due && (
+        <button className="ghost board-related-x" title="No due day" onClick={() => act(api.patchTicket(t.id, { due: "" }))}>
+          <IconX size={10} />
+        </button>
+      )}
+    </span>
+  );
+}
 
 // PriorityPick changes a ticket's priority, at any stage.
 function PriorityPick({ t, act }) {
@@ -447,34 +518,9 @@ function PriorityPick({ t, act }) {
   );
 }
 
-// RISKS are how much review a change gets, "" being normal.
-const RISKS = [
-  ["high", "High risk", "Every review round adds a reviewer for what can't be undone: migrations, public interfaces, security"],
-  ["", "Normal risk", "The usual review, then yours"],
-  ["low", "Low risk", "Where the board allows it, merges on its own once its review is clean and CI passes"],
-];
-
-// RiskPick is the change's risk, the planner's until the reader picks one;
-// its reason shows on hover.
-function RiskPick({ t, act }) {
-  const r = t.risk || "";
-  const [, label] = RISKS.find(([k]) => k === r);
-  return (
-    <Picker
-      button={cx("mini", "board-risk-pick", r)}
-      label={r || t.riskWhy ? label : "Risk"}
-      title={t.riskWhy ? `${label}: ${t.riskWhy}` : "How much review it gets; the planner proposes one"}
-      choices={RISKS.map(([id, l, note]) => ({ id, label: l, description: note }))}
-      value={r}
-      down
-      onPick={(risk) => act(api.patchTicket(t.id, { risk }))}
-    />
-  );
-}
-
 const MERGES = [
   [false, "Waits for you", "Comes to your review once its agent review is done, as usual"],
-  [true, "Merges itself", "Once its agent review is clean, its pull request opens and merges when CI passes, whatever its risk. Sending it back from your review turns this off"],
+  [true, "Merges itself", "Once its agent review is clean, its pull request opens and merges when CI passes. Sending it back from your review turns this off"],
 ];
 
 // MergePick is whether the ticket merges once its agent review is clean, or
@@ -509,13 +555,46 @@ function spanOf(iso, words) {
 
 const stampOf = (iso) => new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
+// TaskMark tells a task from a ticket: a clipboard, the accent's while it is
+// under way, ticked once done.
+export function TaskMark({ t }) {
+  const done = t.stage === "merged";
+  const Icon = done ? IconTaskDone : IconTask;
+  return (
+    <span className={cx("board-task-mark", done && "done", t.doing && "doing")} title={done ? "A task, done" : t.doing ? "A task, under way" : "A task, done by hand"}>
+      <Icon size={12} />
+    </span>
+  );
+}
+
+// CheckCount is how far through its checklist a task is.
+function CheckCount({ t }) {
+  const done = t.checklist.filter((c) => c.done).length;
+  return (
+    <span className={cx("board-check-count", done === t.checklist.length && "all")} title={`${done} of ${t.checklist.length} steps done`}>
+      {done}/{t.checklist.length}
+    </span>
+  );
+}
+
+// DueMark is when an open task is due, louder as the day nears.
+export function DueMark({ t }) {
+  const n = daysLeft(t);
+  if (n === null) return null;
+  return (
+    <span className={cx("board-due", n <= 1 && "near", n < 0 && "over")} title={`Due ${t.due}`}>
+      {n < 0 ? `${-n}d over` : n === 0 ? "today" : n === 1 ? "tomorrow" : `in ${n}d`}
+    </span>
+  );
+}
+
 // StageAge is how long the ticket has been in its stage, the clock restarting
 // whenever it moves; when its work began is in the tooltip. Tickets from
 // before the board kept it show none.
 export function StageAge({ t }) {
   if (!t.stageAt) return null;
   let title;
-  if (t.stage === "merged") title = `Merged ${spanOf(t.stageAt, true)} ago, on ${stampOf(t.stageAt)}`;
+  if (t.stage === "merged") title = `${t.task ? "Done" : "Merged"} ${spanOf(t.stageAt, true)} ago, on ${stampOf(t.stageAt)}`;
   else if (t.stage === "inbox") title = `In the Inbox for ${spanOf(t.stageAt, true)}, since ${stampOf(t.stageAt)}`;
   else {
     title = `In ${LABEL[t.stage]} for ${spanOf(t.stageAt, true)}, since ${stampOf(t.stageAt)}`;
@@ -528,36 +607,136 @@ export function StageAge({ t }) {
   );
 }
 
-function Card({ t, byId, models, act, onOpen, onMove, dragging, onDrag, labelFilter, onLabel }) {
+// WaitAge is how long the ticket has waited on the reader.
+export function WaitAge({ t }) {
+  const at = waitingSince(t);
+  if (!at) return null;
+  return (
+    <span className="board-age board-wait" title={`Waiting on you for ${spanOf(at, true)}, since ${stampOf(at)}`}>
+      {spanOf(at)}
+    </span>
+  );
+}
+
+// waitingOrder puts what has waited on the reader longest first; rows are { t }.
+const waitingOrder = (rows) => [...rows].sort((a, b) => (waitingSince(a.t) || "").localeCompare(waitingSince(b.t) || ""));
+
+// Card is a ticket at work past the Inbox. grouped, it sits under its
+// parent's heading, which names the parent for it.
+// usePointerDrag drags a ticket by the pointer, not the browser's own drag
+// and drop, whose cursor can't be styled: a press that travels a few pixels
+// lifts a copy of the element to follow the pointer, a grabbing hand
+// throughout, the list under it scrolling near its edges. over(el) is told
+// what is under the pointer, drop() of a release, end() either way; Esc
+// cancels. It returns the onPointerDown to give a draggable, with its ID.
+function usePointerDrag({ start, over, drop, end }) {
+  const cbs = useRef();
+  cbs.current = { start, over, drop, end };
+  return useCallback((e, id) => {
+    if (e.button !== 0 || e.pointerType === "touch" || e.target.closest("button, a, input, textarea, select, [contenteditable]")) return;
+    const el = e.currentTarget;
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    let ghost = null;
+    let at = null;
+    let frame = 0;
+    const under = () => document.elementFromPoint(at.x, at.y);
+    // Near a scrolling list's top or bottom, it scrolls, faster the nearer.
+    const scroll = () => {
+      frame = 0;
+      let s = under();
+      while (s && !(s.scrollHeight > s.clientHeight && /auto|scroll/.test(getComputedStyle(s).overflowY))) s = s.parentElement;
+      if (!s) return;
+      const r = s.getBoundingClientRect();
+      const edge = 48;
+      const by = at.y < r.top + edge ? at.y - r.top - edge : at.y > r.bottom - edge ? at.y - r.bottom + edge : 0;
+      if (!by) return;
+      s.scrollTop += by / 4;
+      cbs.current.over(under());
+      frame = requestAnimationFrame(scroll);
+    };
+    const onMove = (ev) => {
+      if (!ghost) {
+        if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return;
+        const r = el.getBoundingClientRect();
+        ghost = el.cloneNode(true);
+        ghost.classList.add("board-ghost");
+        Object.assign(ghost.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px` });
+        document.body.append(ghost);
+        document.body.classList.add("board-grabbing");
+        window.getSelection()?.removeAllRanges();
+        cbs.current.start(id);
+      }
+      ghost.style.transform = `translate(${ev.clientX - x0}px, ${ev.clientY - y0}px) rotate(1deg)`;
+      at = { x: ev.clientX, y: ev.clientY };
+      cbs.current.over(under());
+      if (!frame) frame = requestAnimationFrame(scroll);
+    };
+    const finish = (dropped) => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("keydown", onKey, true);
+      cancelAnimationFrame(frame);
+      if (!ghost) return;
+      ghost.remove();
+      document.body.classList.remove("board-grabbing");
+      if (dropped) {
+        // The release would click what it ends on: a drop isn't an open.
+        const eat = (c) => c.stopPropagation();
+        window.addEventListener("click", eat, true);
+        setTimeout(() => window.removeEventListener("click", eat, true));
+        cbs.current.drop();
+      }
+      cbs.current.end();
+    };
+    const onUp = () => finish(true);
+    const onCancel = () => finish(false);
+    const onKey = (ev) => {
+      if (ev.key !== "Escape" || !ghost) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      finish(false);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("keydown", onKey, true);
+  }, []);
+}
+
+function Card({ t, byId, onOpen, dragging, onDrag, grouped }) {
   const s = cardState(t, byId);
   const quiet = isQuiet(s);
+  const needs = needsYou(s) && !t.archived;
+  const done = t.stage === "merged" || t.archived;
+  const open = () => onOpen(t.id);
   return (
     <div
-      className={cx("board-card", needsYou(s) && !t.archived && "needs", quiet && "quiet", t.priority === "low" && "low", (t.stage === "merged" || t.archived) && "done", dragging && "dragging")}
-      draggable
-      onDragStart={(e) => {
-        e.dataTransfer.effectAllowed = "move";
-        e.dataTransfer.setData("text/plain", t.id);
-        onDrag(t.id);
-      }}
-      onDragEnd={() => onDrag(null)}
-      onClick={() => onOpen(t.id)}
+      className={cx("board-card", needs && "needs", quiet && "quiet", t.priority === "low" && "low", done && "done", dragging && "dragging")}
+      role="button"
+      tabIndex={0}
+      onPointerDown={t.moving ? undefined : (e) => onDrag(e, t.id)}
+      onClick={open}
+      onKeyDown={(e) => e.target === e.currentTarget && (e.key === "Enter" || e.key === " ") && (e.preventDefault(), open())}
     >
       <div className="board-card-top">
-        <span className="board-id">
-          {t.parent && <span className="board-parent" title={byId[t.parent]?.title}>{t.parent} › </span>}
-          {t.from && <span className="board-parent" title={`A follow-up of ${t.from}: ${byId[t.from]?.title || ""}`}>{t.from} → </span>}
-          {t.id}
-        </span>
-        <PriorityMark p={t.priority} />
-        {t.slice > 0 && <span className="board-risk">slice {t.slice}</span>}
-        {t.risk && (
-          <span className={cx("board-risk", t.risk)} title={t.riskWhy || undefined}>
-            {t.risk === "high" ? "High risk" : "Low risk"}
+        <span className="board-id">{t.id}</span>
+        {t.task && <TaskMark t={t} />}
+        {t.from && (
+          <span className="board-from" title={`A follow-up of ${t.from}: ${byId[t.from]?.title || ""}`}>
+            from {t.from}
           </span>
         )}
-        {t.autoMerge && t.stage !== "merged" && (
-          <span className="board-risk" title="Merges once its agent review is clean and CI passes">
+        {t.parent && !grouped && (
+          <span className="board-from" title={byId[t.parent]?.title}>
+            {t.slice ? `slice ${t.slice} of` : "part of"} {t.parent}
+          </span>
+        )}
+        {t.slice > 0 && grouped && <span className="board-card-tag">slice {t.slice}</span>}
+        <PriorityMark p={t.priority} />
+        {t.autoMerge && !done && (
+          <span className="board-card-tag" title="Merges once its agent review is clean and CI passes">
             Merges itself
           </span>
         )}
@@ -571,10 +750,10 @@ function Card({ t, byId, models, act, onOpen, onMove, dragging, onDrag, labelFil
           </span>
         )}
         <PRBadge t={t} />
-        <StageAge t={t} />
+        <span className="board-card-age">{needs ? <WaitAge t={t} /> : <StageAge t={t} />}</span>
       </div>
       <div className="board-card-title">{t.title}</div>
-      <Labels labels={t.labels} tag={t.archived && "archived"} picked={labelFilter} onPick={onLabel} />
+      {(t.labels?.length > 0 || t.archived) && <div className="board-card-labels">{[t.archived && "Archived", ...(t.labels || [])].filter(Boolean).join(" · ")}</div>}
       {s && !t.archived && (
         <div className={cx("board-state", s.kind)}>
           <StateGlyph kind={s.kind} />
@@ -594,69 +773,82 @@ function Card({ t, byId, models, act, onOpen, onMove, dragging, onDrag, labelFil
       )}
       {t.question && (t.stage === "plan" || t.slice) && <div className="board-notice">Build paused</div>}
       {t.scopeQuestion && <div className="board-notice">Plan paused</div>}
-      {t.stage === "inbox" && !t.archived && (
-        <div className="board-move-row" onClick={(e) => e.stopPropagation()}>
-          <span title="The scoper starts on this">
-            <RolePick t={t} role="scope" models={models} act={act} />
-          </span>
-          <button className="board-move" onClick={() => onMove(t.id, "scope")}>
-            Scope →
-          </button>
-        </div>
-      )}
     </div>
   );
 }
 
 // BoardSideList is the sidebar in Board mode: what waits on the reader, then
 // what its agents are working on.
-export function BoardSideList({ board, openId, onOpen, usage }) {
+export function BoardSideList({ board, openId, onOpen }) {
   const byId = useMemo(() => Object.fromEntries(board.tickets.map((t) => [t.id, t])), [board.tickets]);
   const rows = board.tickets
     .filter((t) => !t.archived && !t.proposed)
-    .map((t) => ({ t, s: cardState(t, byId) }))
+    .map((t) => {
+      const s = cardState(t, byId);
+      return { t, s, need: needOf(t, s) };
+    })
     .filter(({ s }) => s && s.kind !== "split" && s.kind !== "blocked");
-  const needs = rows.filter(({ s }) => needsYou(s));
+  const needs = waitingOrder(rows.filter(({ s }) => needsYou(s)));
   const working = rows.filter(({ s }) => !needsYou(s) && (s.kind === "working" || s.kind === "ci"));
-  const group = (title, list) =>
-    list.length > 0 && (
-      <>
-        <div className="board-side-head">{title}</div>
-        {list.map(({ t, s }) => (
-          <button key={t.id} className={cx("board-side-row", openId === t.id && "on")} onClick={() => onOpen(t.id)}>
-            <span className="board-side-title">
-              <span className="board-id">{t.id}</span> {t.title}
-            </span>
-            <span className={cx("board-state", s.kind)}>
-              <StateGlyph kind={s.kind} />
-              <span className="board-state-text">{s.text}</span>
-            </span>
-          </button>
-        ))}
-      </>
-    );
+  const row = ({ t, s }, waited) => (
+    <button key={t.id} className={cx("board-side-row", openId === t.id && "on")} onClick={() => onOpen(t.id)}>
+      <span className="board-side-title">
+        <span className="board-id">{t.id}</span> {t.title}
+      </span>
+      <span className={cx("board-state", s.kind)}>
+        <StateGlyph kind={s.kind} />
+        <span className="board-state-text">{s.text}</span>
+        {waited && <WaitAge t={t} />}
+      </span>
+    </button>
+  );
   return (
     <>
       <div className="board-side">
-        {group("Needs you", needs)}
-        {group("Working", working)}
+        {NEEDS.map(([k, label]) => {
+          const list = needs.filter((r) => r.need === k);
+          return (
+            list.length > 0 && (
+              <Fragment key={k}>
+                <div className="session-group">
+                  {label}
+                  <span className="session-group-count">{list.length}</span>
+                </div>
+                {list.map((r) => row(r, true))}
+              </Fragment>
+            )
+          );
+        })}
+        {working.length > 0 && (
+          <div className="session-group">
+            Working<span className="session-group-count">{working.length}</span>
+          </div>
+        )}
+        {working.map((r) => row(r, false))}
         {!needs.length && !working.length && <div className="board-empty">Nothing waits on you, and no agent is working.</div>}
       </div>
-      {usage?.some((u) => u.limits) && (
-        <div className="sidebar-foot">
-          <span className="spacer" />
-          <PlanUsage usage={usage} />
-        </div>
-      )}
     </>
   );
 }
 
-// BoardView is the Board mode: the columns, and the ticket open over them.
+// The stages agents work in, between the Inbox and Merged.
+const WORK_STAGES = STAGES.filter(([k]) => k !== "inbox" && k !== "merged");
+
+// columnOrder is a stage's cards: what waits on the reader, longest first,
+// then the rest by priority, and what can't go on yet last.
+function columnOrder(list, byId) {
+  const rank = (t) => {
+    const s = cardState(t, byId);
+    return needsYou(s) ? 0 : isQuiet(s) ? 2 : 1;
+  };
+  return [...list].sort((a, b) => rank(a) - rank(b) || (rank(a) === 0 ? (waitingSince(a) || "").localeCompare(waitingSince(b) || "") : byPriority(a, b)));
+}
+
+// BoardView is the Board mode: the Inbox, the stages at work and the merged
+// shelf, or the ticket open in their place, which keeps them as they were.
 // session(id) draws a session's conversation, to talk to its agent.
-export default function BoardView({ active, board, load, loadError, openId, onOpen: setOpenId, models, session, onOpenFile, onSymbol, onOpenCode, onLooking }) {
+export default function BoardView({ active, board, load, loadError, openId, onOpen: setOpenId, models, session, onOpenFile, onSymbol, onOpenCode, onLooking, onView }) {
   const [adding, setAdding] = useState(false); // or the stage the new ticket starts at
-  const [onlyNeeds, setOnlyNeeds] = useState(false);
   const [archived, setArchived] = useState(false);
   const [search, setSearch] = useState("");
   const [labelFilter, setLabelFilter] = useState([]);
@@ -665,11 +857,23 @@ export default function BoardView({ active, board, load, loadError, openId, onOp
   const [over, setOver] = useState(null);
   const [back, setBack] = useState(null); // { id, stage }
   const [error, setError] = useState("");
+  const searchRef = useRef(null);
   const byId = useMemo(() => Object.fromEntries(board.tickets.map((t) => [t.id, t])), [board.tickets]);
   const live = board.tickets.filter((t) => !t.archived && !t.proposed);
-  const needs = live.filter((t) => needsYou(cardState(t, byId)));
+  // What waits on the reader, longest first: the way from one ticket to the next.
+  const queue = waitingOrder(live.map((t) => ({ t, s: cardState(t, byId) })).filter(({ s }) => needsYou(s))).map(({ t }) => t.id);
   const known = useMemo(() => allLabels(board.tickets), [board.tickets]);
-  const pickLabel = useCallback((l) => setLabelFilter((f) => toggleLabel(f, l)), []);
+  const onBoard = active && !openId;
+  useEffect(() => {
+    if (!onBoard) return;
+    const onKey = (e) => {
+      if (e.key !== "/" || isTyping(e.target) || document.querySelector(".backdrop")) return;
+      e.preventDefault();
+      searchRef.current?.focus();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onBoard]);
 
   const act = useCallback(
     (p) =>
@@ -679,6 +883,12 @@ export default function BoardView({ active, board, load, loadError, openId, onOp
       ),
     [load],
   );
+  const [moving, setMoving] = useState({}); // the stage a ticket is on its way to, by ID
+  const going = useCallback(
+    (id, stage) =>
+      setMoving(({ [id]: _, ...rest }) => (stage ? { ...rest, [id]: stage } : rest)),
+    [],
+  );
   const move = useCallback(
     (id, stage) => {
       const t = byId[id];
@@ -686,122 +896,128 @@ export default function BoardView({ active, board, load, loadError, openId, onOp
       if (INDEX[stage] < INDEX[t.stage] && stage !== "inbox") return setBack({ id, stage });
       const early = earlyMove(t, stage);
       if (early && !confirm(early)) return;
-      return act(api.moveTicket(id, stage, "", !!early));
+      going(id, stage);
+      return act(api.moveTicket(id, stage, "", !!early)).finally(() => going(id, null));
     },
-    [byId, act],
+    [byId, act, going],
   );
 
   const q = search.trim().toLowerCase();
+  // A ticket on its way shows where it's going: its move held for undo, or
+  // with the server, which makes its worktree first.
+  const placed = board.tickets.map((t) => (moving[t.id] && moving[t.id] !== t.stage ? { ...t, stage: moving[t.id], moving: true } : t));
   // A proposed part shows in its parent, until the split is approved.
-  const shown = board.tickets.filter(
+  const shown = placed.filter(
     (t) =>
       !t.proposed &&
       (archived || !t.archived) &&
-      (!onlyNeeds || needs.includes(t)) &&
       (!labelFilter.length || labelFilter.some((l) => hasLabel(t, l))) &&
       (!prioFilter.length || prioFilter.includes(t.priority || "")) &&
       (!q || [t.id, t.title, t.request, ...(t.labels || [])].join("\n").toLowerCase().includes(q)),
   );
-  // Offered once some ticket has one other than normal.
-  const prios = PRIORITIES.filter(([k]) => board.tickets.some((t) => (t.priority || "") === k && !t.archived));
-  const mergedShown = shown.filter((t) => t.stage === "merged" && !t.archived);
+  // Where a drag would land, by the data-drop of what's under the pointer: a
+  // stage, or within the Inbox, Up next or the rest, which an Inbox ticket is
+  // ordered in and any other moves to the Inbox from.
+  const dragging = useRef(null);
+  const target = useRef(null);
+  const inboxDrop = useRef(null);
+  const onDrag = usePointerDrag({
+    start: (id) => ((dragging.current = id), setDrag(id)),
+    over: (el) => {
+      let key = el?.closest("[data-drop]")?.dataset.drop || null;
+      // A task goes nowhere an agent would take it up.
+      if (byId[dragging.current]?.task && INDEX[key] > INDEX.inbox && key !== "merged") key = null;
+      const within = key === "upnext" || key === "rest";
+      if (within && byId[dragging.current]?.stage === "inbox") {
+        inboxDrop.current?.over(key, el);
+        setOver(null);
+      } else {
+        inboxDrop.current?.leave();
+        if (within) key = "inbox";
+        setOver(key);
+      }
+      target.current = key;
+    },
+    drop: () => {
+      const key = target.current;
+      if (key === "upnext" || key === "rest") inboxDrop.current?.drop(key, dragging.current);
+      else if (key) move(dragging.current, key);
+    },
+    end: () => {
+      inboxDrop.current?.leave();
+      dragging.current = target.current = null;
+      setDrag(null);
+      setOver(null);
+    },
+  });
   return (
     <div className="board-pane" hidden={!active}>
+      <div className="board-main" hidden={!!openId}>
       <div className="board-bar-top">
-        <input className="board-search" type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search tickets" />
-        <LabelFilter tickets={board.tickets} archived={archived} value={labelFilter} onChange={setLabelFilter} />
-        {prios.some(([k]) => k) && (
-          <div className="board-chips">
-            {prios.map(([k, l]) => (
-              <button
-                key={k || "normal"}
-                className={cx("board-chip", "small", "board-prio-chip", k, prioFilter.includes(k) && "on")}
-                onClick={() => setPrioFilter((f) => (f.includes(k) ? f.filter((x) => x !== k) : [...f, k]))}
-                title={`Only ${l.toLowerCase()} priority tickets`}
-              >
-                {k && <PriorityIcon p={k} size={11} />}
-                {l}
-              </button>
-            ))}
-          </div>
-        )}
+        <label className="hub-search board-find">
+          <IconSearch size={13} />
+          <input ref={searchRef} value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => e.key === "Escape" && (setSearch(""), e.currentTarget.blur())} placeholder="Search tickets" />
+          {!search && <kbd>/</kbd>}
+        </label>
+        <BoardFilter tickets={board.tickets} archived={archived} onArchived={setArchived} labels={labelFilter} onLabels={setLabelFilter} prios={prioFilter} onPrios={setPrioFilter} />
         {!board.drives && <span className="board-note">The board's agents run in the dv of the repository's main checkout; open it there to move tickets.</span>}
         {(error || loadError) && <span className="board-error">{error || loadError}</span>}
         <span className="spacer" />
-        <button className={cx("btn", archived && "on")} onClick={() => setArchived((o) => !o)} title="Show archived tickets too">
-          Archived
-        </button>
-        <button className={cx("btn", onlyNeeds && "on")} onClick={() => setOnlyNeeds((o) => !o)} title="Show only what waits on you">
-          <span className="board-dot needs" />
-          Needs you {needs.length > 0 && <span className="board-count">{needs.length}</span>}
-        </button>
         <button className="btn" onClick={() => setAdding("inbox")}>
           <IconPlus size={13} />
           New ticket
         </button>
       </div>
       <div className="board-cols">
-        {STAGES.map(([key, label]) => {
-          const list = (key === "merged" ? mergedOrder : quietLast)(shown.filter((t) => t.stage === key), byId);
+        <InboxColumn
+          list={shown.filter((t) => t.stage === "inbox")}
+          tickets={board.tickets}
+          loaded={board.version !== undefined}
+          byId={byId}
+          drives={board.drives}
+          models={models}
+          keys={onBoard}
+          act={act}
+          onOpen={setOpenId}
+          onNew={() => setAdding("inbox")}
+          drag={drag}
+          onDrag={onDrag}
+          dropOver={over === "inbox"}
+          dropRef={inboxDrop}
+          onGoing={going}
+        />
+        {WORK_STAGES.map(([key, label]) => {
+          const list = columnOrder(
+            shown.filter((t) => t.stage === key),
+            byId,
+          );
+          // An empty stage is a rail: its width goes to the others, and it takes a drop.
+          if (!list.length)
+            return (
+              <section key={key} data-stage={key} data-drop={key} className={cx("board-col", "bare", over === key && "drop")} title={`Nothing in ${label}: drop a ticket here to move it there`}>
+                <span className="board-rail-label">{label}</span>
+              </section>
+            );
           return (
-            <section
-              key={key}
-              data-stage={key}
-              className={cx("board-col", !list.length && "bare", over === key && "drop")}
-              onDragOver={(e) => {
-                if (!drag) return;
-                e.preventDefault();
-                setOver(key);
-              }}
-              onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget) && setOver(null)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setOver(null);
-                if (drag) move(drag, key);
-              }}
-            >
+            <section key={key} data-stage={key} data-drop={key} className={cx("board-col", over === key && "drop")}>
               <div className="board-col-head">
                 {label}
-                {/* Past the Inbox, a ticket filed here starts work at once, so the + waits for a hover. */}
-                {(key === "inbox" || MOVE_STARTS[key]) && (
-                  <button
-                    className={cx("board-col-add", key !== "inbox" && "on-hover")}
-                    title={key === "inbox" ? "New ticket in the Inbox" : `New ticket starting at ${label}: its agent starts on it`}
-                    onClick={() => setAdding(key)}
-                  >
+                <span className="board-col-n">{list.length}</span>
+                {/* A ticket filed here starts work at once, so the + waits for a hover. */}
+                {MOVE_STARTS[key] && (
+                  <button className="board-col-add on-hover" title={`New ticket starting at ${label}: its agent starts on it`} onClick={() => setAdding(key)}>
                     <IconPlus size={12} />
-                  </button>
-                )}
-                {key === "merged" && mergedShown.length > 0 && board.drives && (
-                  <button
-                    className="board-col-act"
-                    title="Archive every merged ticket shown"
-                    onClick={() => act(Promise.all(mergedShown.map((t) => api.patchTicket(t.id, { archived: true }))))}
-                  >
-                    Archive all
                   </button>
                 )}
               </div>
               <div className="board-col-body">
-                {list.map((t) => (
-                  <Card
-                    key={t.id}
-                    t={t}
-                    byId={byId}
-                    models={models}
-                    act={act}
-                    onOpen={setOpenId}
-                    onMove={move}
-                    dragging={drag === t.id}
-                    onDrag={setDrag}
-                    labelFilter={labelFilter}
-                    onLabel={pickLabel}
-                  />
-                ))}
+                <GroupedCards list={list} byId={byId} onOpen={setOpenId} drag={drag} onDrag={onDrag} />
               </div>
             </section>
           );
         })}
+      </div>
+      <MergedShelf list={shown.filter((t) => t.stage === "merged")} byId={byId} drives={board.drives} act={act} onOpen={setOpenId} dropOver={over === "merged"} />
       </div>
       {adding && (
         <NewTicket
@@ -820,7 +1036,7 @@ export default function BoardView({ active, board, load, loadError, openId, onOp
         />
       )}
       {openId && byId[openId] && (
-        <TicketModal
+        <TicketPage
           key={openId}
           id={openId}
           summary={byId[openId]}
@@ -829,8 +1045,11 @@ export default function BoardView({ active, board, load, loadError, openId, onOp
           drives={board.drives}
           models={models}
           session={session}
+          queue={queue}
+          keys={active}
           onOpenTicket={setOpenId}
           onLooking={onLooking}
+          onView={onView}
           onOpenFile={onOpenFile}
           onSymbol={onSymbol}
           onOpenCode={onOpenCode}
@@ -854,6 +1073,543 @@ export default function BoardView({ active, board, load, loadError, openId, onOp
   );
 }
 
+const NO_IDS = [];
+const INBOX_TABS = [
+  ["all", "All"],
+  ["yours", "Yours"],
+  ["follow", "Follow-ups"],
+];
+const INBOX_SORTS = [
+  ["newest", "Newest"],
+  ["oldest", "Oldest"],
+  ["priority", "Priority"],
+];
+// HOLD_MS is how long an Inbox action can be undone.
+const HOLD_MS = 5000;
+
+// InboxColumn is the Inbox as a list to triage: Up next in the reader's own
+// order, then the rest, sorted; a row read in place, acted on by a button or
+// a key, the selection going on to the next. Up next keeps the place of a
+// ticket that leaves the Inbox until it's merged or archived. Moving one on
+// starts an agent no undo takes back, so the move waits out its undo first,
+// shown where it's going, and goes at once if anything else is done or the
+// page is left.
+function InboxColumn({ list, tickets, loaded, byId, drives, models, keys, act, onOpen, onNew, drag, onDrag, dropOver, dropRef, onGoing }) {
+  const [upNext, setUpNext] = usePref("repo", "board:upNext", NO_IDS);
+  const [tab, setTab] = usePersisted("board:inboxTab", "all", { folder: true });
+  const [sort, setSort] = usePersisted("board:inboxSort", "newest", { folder: true });
+  const [sel, setSel] = useState(null); // a ticket's ID
+  const [peek, setPeek] = useState(null);
+  const [held, setHeld] = useState(null); // { id, stage, early, timer }
+  const [toast, setToast] = useState(null); // { text, undo }
+  const [into, setInto] = useState(undefined); // where a row dragged into Up next lands: before an ID, null for the end
+  const heldRef = useRef(null);
+  const listRef = useRef(null);
+
+  // A ticket out of the Inbox keeps its place, for when it's sent back.
+  useEffect(() => {
+    if (!loaded) return;
+    const open = new Set(tickets.filter((t) => t.stage !== "merged" && !t.archived).map((t) => t.id));
+    if (upNext.some((id) => !open.has(id))) setUpNext(upNext.filter((id) => open.has(id)));
+  }, [loaded, tickets, upNext, setUpNext]);
+
+  const commit = useCallback(() => {
+    const h = heldRef.current;
+    if (!h) return;
+    heldRef.current = null;
+    clearTimeout(h.timer);
+    setHeld(null);
+    act(api.moveTicket(h.id, h.stage, "", h.early)).finally(() => onGoing(h.id, null));
+  }, [act, onGoing]);
+  useEffect(() => {
+    const away = () => document.visibilityState === "hidden" && commit();
+    document.addEventListener("visibilitychange", away);
+    window.addEventListener("pagehide", commit);
+    return () => {
+      document.removeEventListener("visibilitychange", away);
+      window.removeEventListener("pagehide", commit);
+      commit();
+    };
+  }, [commit]);
+  useEffect(() => {
+    if (!toast) return;
+    const h = setTimeout(() => setToast(null), HOLD_MS);
+    return () => clearTimeout(h);
+  }, [toast]);
+
+  const all = list.filter((t) => t.id !== held?.id);
+  const yours = all.filter((t) => !t.from);
+  const follow = all.filter((t) => t.from);
+  const shown = tab === "yours" ? yours : tab === "follow" ? follow : all;
+  // Tasks under way come first, then Up next, then the rest, where a task due
+  // within DUE_SOON days comes up, the soonest first.
+  const doing = shown.filter((t) => t.task && t.doing);
+  const waiting = shown.filter((t) => !(t.task && t.doing));
+  const up = upNext.map((id) => waiting.find((t) => t.id === id)).filter(Boolean);
+  const newest = (a, b) => (b.createdAt || "").localeCompare(a.createdAt || "");
+  const order = { oldest: (a, b) => -newest(a, b), priority: (a, b) => byPriority(a, b) || newest(a, b) }[sort] || newest;
+  const soon = (t) => {
+    const n = daysLeft(t);
+    return n !== null && n <= DUE_SOON ? n : Infinity;
+  };
+  const rest = waiting.filter((t) => !upNext.includes(t.id)).sort((a, b) => soon(a) - soon(b) || (a.priority === "low") - (b.priority === "low") || order(a, b));
+  const rows = [...doing, ...up, ...rest];
+  const selected = rows.find((t) => t.id === sel);
+
+  useEffect(() => {
+    if (sel) listRef.current?.querySelector(`[data-id="${sel}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [sel, peek]);
+
+  const say = (text, undo) => setToast({ text, undo });
+  const undo = () => {
+    toast?.undo?.();
+    setToast(null);
+  };
+  // What the selection goes on to once t is dealt with: the row under it.
+  const onFrom = (t) => {
+    const i = rows.indexOf(t);
+    const next = (rows[i + 1] || rows[i - 1])?.id || null;
+    setSel(next);
+    if (peek) setPeek(next);
+  };
+  const run = (k, t) => {
+    if (!t) return;
+    if (k === "o") return onOpen(t.id);
+    if (!drives) return;
+    commit();
+    if (t.archived) {
+      if (k === "e") act(api.patchTicket(t.id, { archived: false }));
+      return;
+    }
+    // A task is started, stopped and done by hand; it has no stage to go to.
+    if (t.task && k === "s") {
+      act(api.patchTicket(t.id, { doing: !t.doing }));
+      say(t.doing ? `${t.id} is back to do` : `${t.id} is under way, in Doing`, () => act(api.patchTicket(t.id, { doing: !!t.doing })));
+      return setSel(t.id);
+    }
+    if (t.task && k === "d") {
+      act(api.moveTicket(t.id, "merged"));
+      say(`${t.id} is done`, () => act(api.moveTicket(t.id, "inbox").then(() => t.doing && api.patchTicket(t.id, { doing: true }))));
+      return onFrom(t);
+    }
+    if (t.task && k === "p") return;
+    if (k === "s" || k === "p") {
+      const stage = k === "s" ? "scope" : "plan";
+      const early = earlyMove(t, stage);
+      if (early && !confirm(early)) return;
+      const h = { id: t.id, stage, early: !!early, timer: setTimeout(() => commit(), HOLD_MS) };
+      heldRef.current = h;
+      setHeld(h);
+      onGoing(t.id, stage);
+      say(`${t.id} goes to ${LABEL[stage]}, where its ${stage === "scope" ? "scoper" : "planner"} starts`, () => {
+        clearTimeout(h.timer);
+        heldRef.current = null;
+        setHeld(null);
+        onGoing(t.id, null);
+        setSel(t.id);
+      });
+    } else if (k === "e") {
+      act(api.patchTicket(t.id, { archived: true }));
+      say(`${t.id} archived`, () => act(api.patchTicket(t.id, { archived: false })));
+    } else if (k === "l") {
+      const was = t.priority || "";
+      const now = was === "low" ? "" : "low";
+      act(api.patchTicket(t.id, { priority: now }));
+      say(now ? `${t.id} is Low, at the bottom` : `${t.id} is back to Normal`, () => act(api.patchTicket(t.id, { priority: was })));
+    } else if (k === "u") {
+      const was = upNext;
+      const there = was.includes(t.id);
+      setUpNext(there ? was.filter((x) => x !== t.id) : [...was, t.id]);
+      const n = was.filter((x) => byId[x]?.stage === "inbox").length + 1;
+      say(there ? `${t.id} taken out of Up next` : `${t.id} is Up next, number ${n}`, () => setUpNext(was));
+    } else return;
+    onFrom(t);
+  };
+  // Alt+↑/↓ swaps a ticket in Up next with the one shown above or below it.
+  const shift = (t, by) => {
+    const ids = up.map((x) => x.id);
+    const i = ids.indexOf(t.id);
+    if (i < 0 || !ids[i + by]) return;
+    const n = [...upNext];
+    const a = n.indexOf(ids[i]);
+    const b = n.indexOf(ids[i + by]);
+    [n[a], n[b]] = [n[b], n[a]];
+    setUpNext(n);
+  };
+
+  const keyRef = useRef(null);
+  keyRef.current = (e) => {
+    if (e.metaKey || e.ctrlKey || isTyping(e.target) || document.querySelector(".backdrop")) return;
+    // A card or a button focused elsewhere on the board has keys of its own.
+    if (e.target !== document.body && !e.target.closest?.(".board-inbox")) return;
+    const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    const at = rows.indexOf(selected);
+    if ((k === "ArrowDown" || k === "ArrowUp") && e.altKey) {
+      if (selected) shift(selected, k === "ArrowUp" ? -1 : 1);
+    } else if (k === "ArrowDown" || k === "ArrowUp") {
+      const next = rows[at < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, at + (k === "ArrowUp" ? -1 : 1)))];
+      if (!next) return;
+      setSel(next.id);
+      if (peek) setPeek(next.id);
+    } else if (k === " " && (selected || rows[0])) {
+      const t = selected || rows[0];
+      setSel(t.id);
+      setPeek(peek === t.id ? null : t.id);
+    } else if (k === "Enter" && selected) run("o", selected);
+    else if (k === "Escape" && (peek || sel)) peek ? setPeek(null) : setSel(null);
+    else if ("spleud".includes(k) && k.length === 1 && !e.altKey && selected) run(k, selected);
+    else if (k === "z" && !e.altKey && toast?.undo) undo();
+    else if (k === "n" && !e.altKey && drives) onNew();
+    else return;
+    e.preventDefault();
+  };
+  useEffect(() => {
+    if (!keys) return;
+    const onKey = (e) => keyRef.current(e);
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [keys]);
+
+  const inboxDrag = drag && byId[drag]?.stage === "inbox";
+  // An Inbox ticket dragged within the Inbox: into Up next before the row
+  // under the pointer, or at its end; or out of it, to the rest.
+  const intoRef = useRef(undefined);
+  const aim = (v) => {
+    intoRef.current = v;
+    setInto(v);
+  };
+  dropRef.current = {
+    over: (zone, el) => aim(zone === "upnext" ? el.closest("[data-id]")?.dataset.id || null : undefined),
+    leave: () => aim(undefined),
+    drop: (zone, id) => {
+      const n = upNext.filter((x) => x !== id);
+      if (zone === "upnext") {
+        const i = intoRef.current ? n.indexOf(intoRef.current) : -1;
+        n.splice(i < 0 ? n.length : i, 0, id);
+      }
+      setUpNext(n);
+    },
+  };
+  const row = (t, rank) => (
+    <Fragment key={t.id}>
+      <div
+        data-id={t.id}
+        tabIndex={-1}
+        className={cx("board-row", sel === t.id && "sel", peek === t.id && "open", t.priority === "low" && "low", t.archived && "archived", drag === t.id && "dragging", rank > 0 && into === t.id && "before")}
+        onPointerDown={drives && !t.archived ? (e) => onDrag(e, t.id) : undefined}
+        onClick={() => (setSel(t.id), setPeek(peek === t.id ? null : t.id))}
+        onDoubleClick={() => onOpen(t.id)}
+      >
+        {rank > 0 && <span className="board-row-rank">{rank}</span>}
+        <span className="board-id">{t.id}</span>
+        {t.task && <TaskMark t={t} />}
+        <span className="board-row-title" title={[t.title, ...(t.labels || [])].join(" · ")}>
+          {t.title}
+        </span>
+        {t.from && (
+          <span className="board-from" title={`A follow-up of ${t.from}: ${byId[t.from]?.title || ""}`}>
+            from {t.from}
+          </span>
+        )}
+        {t.blocked?.length > 0 && (
+          <span className="board-row-mark" title={`Waits for ${t.blocked.join(", ")}`}>
+            <IconLock size={10} />
+          </span>
+        )}
+        {t.priority !== "low" && <PriorityMark p={t.priority} />}
+        {t.checklist?.length > 0 && <CheckCount t={t} />}
+        {t.archived ? <span className="board-muted">archived</span> : openTask(t) && t.due ? <DueMark t={t} /> : <StageAge t={t} />}
+      </div>
+      {peek === t.id && (
+        <div className="board-row-peek">
+          {t.request ? <Markdown text={t.request} /> : <p className="board-muted">No description: the title is all there is.</p>}
+          {drives && (
+            <div className="board-row-acts">
+              {t.archived ? (
+                <button className="btn" title="Restore (E)" onClick={() => run("e", t)}>
+                  Restore
+                </button>
+              ) : (
+                <>
+                  {t.task ? (
+                    <>
+                      <button className="btn" onClick={() => run("s", t)} title={t.doing ? "Back to do (S)" : "You've started on it: it goes to Doing (S)"}>
+                        {t.doing ? "Not doing" : "Start"}
+                      </button>
+                      <button className="btn" onClick={() => run("d", t)} title="Done: it goes to Merged, releasing what waits for it (D)">
+                        Done
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <span className="board-row-scope">
+                        <button className="btn" onClick={() => run("s", t)} title="Its scoper starts on it (S)">
+                          Scope
+                        </button>
+                        <RolePick t={t} role="scope" models={models} act={act} />
+                      </span>
+                      <button className="btn" onClick={() => run("p", t)} title="Skips scoping: its planner starts from the description (P)">
+                        Start at Plan
+                      </button>
+                    </>
+                  )}
+                  <button className="btn" title="U" onClick={() => run("u", t)}>
+                    {upNext.includes(t.id) ? "Out of Up next" : "Up next"}
+                  </button>
+                  <button className="btn" title="L" onClick={() => run("l", t)}>
+                    {t.priority === "low" ? "Normal" : "Low"}
+                  </button>
+                  <button className="btn" title="E" onClick={() => run("e", t)}>
+                    Archive
+                  </button>
+                </>
+              )}
+              <button className="btn" title="Enter" onClick={() => run("o", t)}>
+                Open
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </Fragment>
+  );
+  return (
+    <section className={cx("board-col", "board-inbox", dropOver && "drop")} data-stage="inbox" data-drop="inbox">
+      <div className="board-col-head">
+        Inbox
+        {drives && (
+          <button className="board-col-add" title="New ticket in the Inbox (N)" onClick={onNew}>
+            <IconPlus size={12} />
+          </button>
+        )}
+      </div>
+      <div className="board-tabs">
+        {INBOX_TABS.map(([k, l]) => (
+          <button
+            key={k}
+            className={cx(tab === k && "on")}
+            title={k === "follow" ? "Filed from another ticket: agents' suggested follow-ups, and the ones you filed from them" : undefined}
+            onClick={() => setTab(k)}
+          >
+            {l}
+            <span className="board-col-n">{(k === "yours" ? yours : k === "follow" ? follow : all).length}</span>
+          </button>
+        ))}
+        <span className="spacer" />
+        <Picker button="mini board-sort" label={INBOX_SORTS.find(([k]) => k === sort)?.[1] || "Newest"} title="How the tickets past Up next are sorted; Low ones stay at the bottom" choices={INBOX_SORTS.map(([id, label]) => ({ id, label }))} value={sort} down onPick={setSort} />
+      </div>
+      <div className="board-col-body board-rows" ref={listRef} data-drop="rest">
+        {doing.length > 0 && (
+          <div className="board-doing">
+            <div className="board-side-kind">
+              Doing<span className="board-col-n">{doing.length}</span>
+            </div>
+            {doing.map((t) => row(t, 0))}
+          </div>
+        )}
+        <div className={cx("board-upnext", inboxDrag && "taking")} data-drop="upnext">
+          <div className="board-side-kind">
+            Up next
+            {up.length > 0 && <span className="board-col-n">{up.length}</span>}
+            <span className="board-upnext-how">{up.length > 1 ? `in your order: drag, or ${altKey}+↑/↓` : ""}</span>
+          </div>
+          {up.length ? up.map((t, i) => row(t, i + 1)) : <div className="board-upnext-empty">{drives ? "Drag a ticket here, or press U on one, to say what's next" : "Nothing yet"}</div>}
+        </div>
+        <div>
+          {up.length > 0 && (
+            <div className="board-side-kind">
+              The rest<span className="board-col-n">{rest.length}</span>
+            </div>
+          )}
+          {rest.map((t) => row(t, 0))}
+          {!rows.length && <div className="board-empty">{list.length ? "Nothing in this tab." : "Nothing in the Inbox."}</div>}
+        </div>
+      </div>
+      {sel && drives && (
+        <div className="board-keys">
+          {(selected?.task ? [["S", selected.doing ? "Not doing" : "Start"], ["D", "Done"]] : [["S", "Scope"], ["P", "Plan"]]).concat([["U", "Up next"], ["L", "Low"], ["E", "Archive"], ["Space", "Read"], ["↵", "Open"]]).map(([k, l]) => (
+            <span key={k}>
+              <kbd>{k}</kbd>
+              {l}
+            </span>
+          ))}
+        </div>
+      )}
+      {toast && (
+        <div className="board-toast" role="status">
+          {toast.text}
+          {toast.undo && (
+            <button className="btn" onClick={undo}>
+              Undo <kbd>Z</kbd>
+            </button>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+// BoardFilter is the board's one filter: archived tickets, priorities and
+// labels in a menu, what's picked shown beside it as chips to take off.
+function BoardFilter({ tickets, archived, onArchived, labels, onLabels, prios, onPrios }) {
+  const counts = useMemo(() => labelCounts(tickets.filter((t) => !t.proposed && (archived || !t.archived))), [tickets, archived]);
+  const choices = [
+    { id: "archived", label: "Archived tickets too" },
+    ...PRIORITIES.map(([k, l]) => ({
+      id: `p:${k}`,
+      label: (
+        <span className={cx("board-prio-label", k)}>
+          <PriorityIcon p={k} />
+          {l} priority
+        </span>
+      ),
+    })),
+    ...counts.map(([l, n]) => ({ id: `l:${l}`, label: l, tag: String(n) })),
+  ];
+  const value = [archived && "archived", ...prios.map((k) => `p:${k}`), ...labels.map((l) => `l:${l}`)].filter(Boolean);
+  const pick = (id) => {
+    if (id === "archived") onArchived(!archived);
+    else if (id.startsWith("p:")) onPrios(prios.includes(id.slice(2)) ? prios.filter((k) => k !== id.slice(2)) : [...prios, id.slice(2)]);
+    else onLabels(toggleLabel(labels, id.slice(2)));
+  };
+  const chip = (id, text) => (
+    <button key={id} className="board-chip small on" title="Take this filter off" onClick={() => pick(id)}>
+      {text}
+      <IconX size={9} />
+    </button>
+  );
+  return (
+    <div className="board-chips">
+      <Picker button="btn" label={value.length ? `Filter · ${value.length}` : "Filter"} title="Show only some tickets" choices={choices} value={value} multi down search="Find a label" onPick={pick} />
+      {archived && chip("archived", "Archived too")}
+      {prios.map((k) => chip(`p:${k}`, `${PRIORITIES.find(([x]) => x === k)[1]} priority`))}
+      {labels.map((l) => chip(`l:${l}`, l))}
+    </div>
+  );
+}
+
+// GroupedCards is a stage's cards in their order, a ticket's parts or slices
+// gathered under it, where the first of them falls.
+function GroupedCards({ list, byId, onOpen, drag, onDrag }) {
+  const out = [];
+  const done = new Set();
+  for (const t of list) {
+    const p = t.parent && byId[t.parent];
+    if (!p) {
+      out.push(<Card key={t.id} t={t} byId={byId} onOpen={onOpen} dragging={drag === t.id} onDrag={onDrag} />);
+      continue;
+    }
+    if (done.has(p.id)) continue;
+    done.add(p.id);
+    const kids = list.filter((k) => k.parent === p.id);
+    // Its others are in other stages, or merged.
+    const all = (p.children || []).filter((id) => byId[id] && !byId[id].proposed).length;
+    const noun = kids.some((k) => k.slice) ? "slices" : "parts";
+    out.push(
+      <div key={`of:${p.id}`} className="board-group">
+        <button className="board-group-head" title={`Open ${p.id}${all > kids.length ? `: ${kids.length} of its ${all} ${noun} are here` : ""}`} onClick={() => onOpen(p.id)}>
+          <span>{noun === "slices" ? "Slices of" : "Parts of"}</span>
+          <span className="board-id">{p.id}</span>
+          <span className="board-group-title">{p.title}</span>
+          <span className="board-col-n">{all > kids.length ? `${kids.length} of ${all}` : kids.length}</span>
+        </button>
+        {kids.map((k) => (
+          <Card key={k.id} t={k} byId={byId} onOpen={onOpen} dragging={drag === k.id} onDrag={onDrag} grouped />
+        ))}
+      </div>,
+    );
+  }
+  return out;
+}
+
+const dayOf = (iso) => {
+  const d = new Date(iso);
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 86400000);
+  return days === 0 ? "Today" : days === 1 ? "Yesterday" : d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+};
+
+// MergedShelf is what has merged, under the board: folded to a line by
+// default, open as a log by day. A ticket's merged parts fold into its row,
+// and what still waits on the reader - follow-ups to decide - comes first.
+function MergedShelf({ list, byId, drives, act, onOpen, dropOver }) {
+  const [open, setOpen] = usePersisted("board:shelf", false, { folder: true });
+  const at = (t) => t.stageAt || t.updatedAt || "";
+  const latest = [...list].sort((a, b) => at(b).localeCompare(at(a)));
+  const ids = new Set(list.map((t) => t.id));
+  const tops = latest.filter((t) => !(t.parent && ids.has(t.parent)));
+  const parts = (t) => list.filter((k) => k.parent === t.id);
+  const waiting = tops.filter((t) => needsYou(cardState(t, byId)) && !t.archived);
+  const days = [];
+  for (const t of tops.filter((t) => !waiting.includes(t))) {
+    const d = dayOf(at(t));
+    if (days.at(-1)?.[0] !== d) days.push([d, []]);
+    days.at(-1)[1].push(t);
+  }
+  const live = list.filter((t) => !t.archived);
+  const pr = latest.find((t) => t.pr);
+  const row = (t) => {
+    const kids = parts(t);
+    const s = cardState(t, byId);
+    return (
+      <button key={t.id} className={cx("board-shelf-row", t.archived && "archived")} onClick={() => onOpen(t.id)} title={`${t.id} · ${t.title}`}>
+        <span className={cx("board-shelf-pr", !t.pr && "none")}>{t.pr ? `#${t.pr}` : t.id}</span>
+        {t.task && <TaskMark t={t} />}
+        <span className="board-shelf-title">{t.title}</span>
+        {needsYou(s) && !t.archived ? <span className="board-state needs">{s.text}</span> : kids.length > 0 && <span className="board-muted">{kids.length} {t.sliced ? "slices" : "parts"}</span>}
+      </button>
+    );
+  };
+  return (
+    <section className={cx("board-shelf", open && "open", dropOver && "drop")} data-stage="merged" data-drop="merged">
+      <div className="board-shelf-head" onClick={() => setOpen(!open)}>
+        <span className="board-shelf-name">Merged</span>
+        <span className="board-col-n">{list.length}</span>
+        {waiting.length > 0 && (
+          <span className="board-state needs">
+            {waiting.length} with follow-ups to decide
+          </span>
+        )}
+        {!open && pr && (
+          <span className="board-shelf-latest">
+            · latest #{pr.pr} {pr.title}, {dayOf(at(pr))}
+          </span>
+        )}
+        <span className="spacer" />
+        {open && drives && live.length > 0 && (
+          <button
+            className="board-col-act"
+            title="Archive the merged tickets shown; the rest go by themselves, as Settings has it"
+            onClick={(e) => (e.stopPropagation(), act(Promise.all(live.map((t) => api.patchTicket(t.id, { archived: true })))))}
+          >
+            Archive {live.length} shown
+          </button>
+        )}
+        <button className="board-col-act" aria-expanded={open}>
+          {open ? <IconChevronDown size={11} /> : <IconChevron size={11} />}
+          {open ? "Fold" : "Show"}
+        </button>
+      </div>
+      {open && (
+        <div className="board-shelf-days">
+          {waiting.length > 0 && (
+            <div className="board-shelf-day">
+              <div className="board-side-kind">Follow-ups to decide</div>
+              {waiting.map(row)}
+            </div>
+          )}
+          {days.map(([d, ts]) => (
+            <div key={d} className="board-shelf-day">
+              <div className="board-side-kind">{d}</div>
+              {ts.map(row)}
+            </div>
+          ))}
+          {!list.length && <div className="board-empty">Nothing merged{drives ? " that isn't archived" : ""}.</div>}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function NewTicket({ start = "inbox", known, models, picks, onClose, onCreate }) {
   const [title, setTitle] = useState("");
   const [request, setRequest] = useState("");
@@ -864,12 +1620,16 @@ export function NewTicket({ start = "inbox", known, models, picks, onClose, onCr
   const [picked, setPicked] = useState({}); // by role, what was changed from the last pick
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const role = MOVE_STARTS[stage];
+  // A task is done by hand: no stage's agent takes it up.
+  const [task, setTask] = useState(false);
+  const [due, setDue] = useState("");
+  const role = !task && MOVE_STARTS[stage];
   const create = () => {
     if (!title.trim() || busy) return;
     setBusy(true);
     const pick = role && picked[role] && { role, ...picked[role] };
-    onCreate({ title, request, labels, priority, stage, images, pick }).catch((e) => (setError(e.message), setBusy(false)));
+    const made = task ? { title, request, labels, priority, stage: "inbox", images, task, due } : { title, request, labels, priority, stage, images, pick };
+    onCreate(made).catch((e) => (setError(e.message), setBusy(false)));
   };
   const take = (files) =>
     files.length &&
@@ -894,14 +1654,27 @@ export function NewTicket({ start = "inbox", known, models, picks, onClose, onCr
           take(files);
         }}
       >
-      <div className="board-form-head">New ticket</div>
+      <div className="board-form-head">
+        {task ? "New task" : "New ticket"}
+        <span className="spacer" />
+        <div className="board-chips" role="radiogroup" aria-label="Kind">
+          {[
+            [false, "Ticket", "A change to the code, which the board's agents scope, plan, build and review"],
+            [true, "Task", "Something you do by hand, such as applying for a grant: to do, doing, done"],
+          ].map(([k, l, note]) => (
+            <button key={l} role="radio" aria-checked={task === k} className={cx("board-chip", task === k && "on")} title={note} onClick={() => setTask(k)}>
+              {l}
+            </button>
+          ))}
+        </div>
+      </div>
       <label className="board-field">
         <span>Title</span>
-        <input autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="What should change" onKeyDown={(e) => e.key === "Enter" && create()} />
+        <input autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder={task ? "What to do" : "What should change"} onKeyDown={(e) => e.key === "Enter" && create()} />
       </label>
       <label className="board-field">
         <span>Description</span>
-        <textarea rows={4} value={request} onChange={(e) => setRequest(e.target.value)} placeholder="As rough as you like. Paste or drop screenshots too." />
+        <textarea rows={4} value={request} onChange={(e) => setRequest(e.target.value)} placeholder={task ? "What it involves, links, what it needs. Paste or drop screenshots too." : "As rough as you like. Paste or drop screenshots too."} />
       </label>
       <Thumbs images={images} onRemove={(img) => setImages((list) => list.filter((x) => x !== img))} />
       <div className="board-field">
@@ -919,6 +1692,13 @@ export function NewTicket({ start = "inbox", known, models, picks, onClose, onCr
           ))}
         </div>
       </div>
+      {task ? (
+        <label className="board-field">
+          <span>Due</span>
+          <input type="date" className="board-due-input" value={due} onChange={(e) => setDue(e.target.value)} />
+          <div className="board-hint">Optional. You're told the day before, and it moves up the Inbox as the day nears.</div>
+        </label>
+      ) : (
       <div className="board-field">
         <span>Starts in</span>
         <div className="board-chips">
@@ -936,6 +1716,7 @@ export function NewTicket({ start = "inbox", known, models, picks, onClose, onCr
           </div>
         )}
       </div>
+      )}
       {error && <div className="board-error">{error}</div>}
       <div className="board-form-foot">
         <span className="spacer" />
@@ -973,13 +1754,16 @@ export function SendBack({ id, stage, onClose, onSend, head = `Send ${id} back t
   );
 }
 
-// useTicket is a ticket with its documents, read again while it is open.
-// The board's own read is as fresh for what it has, and drawn first.
+// useTicket is a ticket with its documents, read again while it is open, and
+// at once by reload, as after the reader saves one. The board's own read is
+// as fresh for what it has, and drawn first.
 export function useTicket(id, summary) {
   const [data, setData] = useState(null);
+  const loadRef = useRef(() => Promise.resolve());
   useEffect(() => {
     let live = true;
     const load = () => api.ticket(id).then((d) => live && setData(d), () => {});
+    loadRef.current = load;
     load();
     const t = setInterval(() => document.visibilityState === "visible" && load(), POLL_MS);
     return () => {
@@ -987,13 +1771,15 @@ export function useTicket(id, summary) {
       clearInterval(t);
     };
   }, [id]);
-  return data ? { ...data, ticket: { ...data.ticket, ...summary } } : summary ? { ticket: summary, docs: null } : null;
+  const reload = useCallback(() => loadRef.current(), []);
+  return data ? { ...data, ticket: { ...data.ticket, ...summary }, reload } : summary ? { ticket: summary, docs: null, reload } : null;
 }
 
 // What each stage was about: the document it wrote or worked from, and its
 // agent.
 export const STAGE_VIEW = {
-  inbox: ["ticket", null],
+  // The Inbox is the request as the reader filed it; Scope, the ticket written from it.
+  inbox: ["request", null],
   scope: ["ticket", "scope"],
   plan: ["plan", "planner"],
   // From Build on, the code: what is being built, then reviewed.
@@ -1124,6 +1910,10 @@ export function Related({ t, byId, onOpen, onWaits }) {
 
 const NO_PANES = {};
 
+// agentColumns are a ticket's columns with the agents w wide, the document
+// keeping 360px of a narrower window.
+const agentColumns = (w) => `minmax(0, 1fr) min(${w}px, calc(100% - 360px))`;
+
 // InboxEdit is an Inbox ticket's title and description, changed in place.
 function InboxEdit({ draft, onChange, onSave, onCancel, rows = 10 }) {
   const save = () => draft.title.trim() && onSave();
@@ -1159,21 +1949,53 @@ function InboxEdit({ draft, onChange, onSave, onCancel, rows = 10 }) {
 // sent, sent().
 const PendingCode = createContext(null);
 
-function TicketModal({ id, summary, byId, known, drives, models, session, onOpenTicket, onOpenFile, onSymbol, onOpenCode, onLooking, onClose, onMove, act }) {
+// TicketPage is a ticket in the board's place: its stages as tabs, each
+// stage's document with its agents beside it, and what the reader can do
+// with the stage the ticket is in. queue is what waits on the reader, for
+// going from one to the next.
+function TicketPage({ id, summary, byId, known, drives, models, session, queue, keys, onOpenTicket, onOpenFile, onSymbol, onOpenCode, onLooking, onView, onClose, onMove, act }) {
   const data = useTicket(id, summary);
   const t = data.ticket;
-  // The strip is the way round a ticket: a stage shows its document and its
+  // The tabs are the way round a ticket: a stage shows its document and its
   // agent together. An earlier round's reviewer is picked from the review.
-  const [view, setView] = useState(firstView(t));
-  const [chosen, setChosen] = useState(null); // a session picked within the stage
-  // The agents fold to a strip, giving the page the room: by default while
-  // the finished code is read or no agent has worked the stage, else as the
-  // reader folded them on this ticket, kept by stage; a stage not folded
-  // either way opens them as its agent starts. Open whatever while one asks.
+  // Opened while an agent asks, it opens on that agent.
+  const [view, setView] = useState(() => (summary.askingSession ? summary.askingStage : firstView(t)));
+  const [chosen, setChosen] = useState(summary.askingSession || null); // a session picked within the stage
+  // The agents fold to a strip, giving the page the room: by default on a
+  // stage the ticket has left or the finished code, or where no agent has
+  // worked, else as the reader folded them on this ticket, kept by stage. The
+  // stage they were taken to, to answer an agent, has them open.
   const [panes, setPanes] = usePref("repo", `board:pane:${id}`, NO_PANES);
+  // The agents' width, dragged at their edge: 0 is the split's own. The drag
+  // writes to the DOM and commits on release, as the sidebar's does.
+  const [agentW, setAgentW] = usePref("user", "board:agentWidth", 0);
+  const splitRef = useRef(null);
+  const sizing = useRef(null);
+  const resize = {
+    onPointerDown: (e) => {
+      e.preventDefault();
+      sizing.current = { x: e.clientX, w: e.currentTarget.parentElement.offsetWidth, to: 0 };
+      e.currentTarget.setPointerCapture(e.pointerId);
+      document.body.classList.add("resizing", "resizing-board");
+    },
+    onPointerMove: (e) => {
+      const d = sizing.current;
+      if (!d) return;
+      d.to = Math.round(Math.max(320, Math.min(d.w + d.x - e.clientX, splitRef.current.offsetWidth - 360)));
+      splitRef.current.style.gridTemplateColumns = agentColumns(d.to);
+    },
+    onPointerUp: () => {
+      const d = sizing.current;
+      if (!d) return;
+      sizing.current = null;
+      document.body.classList.remove("resizing", "resizing-board");
+      if (d.to) setAgentW(d.to);
+    },
+  };
+  resize.onPointerCancel = resize.onPointerUp;
+  const [answering, setAnswering] = useState(summary.askingSession ? summary.askingStage : null);
   const [codePending, setCodePending] = useState(null);
   const [editing, setEditing] = useState(null); // an Inbox ticket's { title, request } being changed
-  const [full, setFull] = usePref("user", "board:fullTicket", false);
   // Comments sent, the builder is shown taking them up.
   const toBuilder = () => {
     setView("build");
@@ -1181,42 +2003,108 @@ function TicketModal({ id, summary, byId, known, drives, models, session, onOpen
     setPanes((p) => ({ ...p, build: true }));
   };
   const pendingCtx = { tell: setCodePending, sent: toBuilder };
-  // An agent waiting on the reader, of whichever stage, is put in front of them.
+  // A task has one page, whatever it stands at.
+  const shown = t.task ? "inbox" : canView(t, view) ? view : t.stage;
+  // The reader's own agents on the ticket are on every tab, after the stage's.
+  // One just opened is shown before the board has it.
+  const [opened, setOpened] = useState(null);
+  const chatIds = [...(t.chats || []), ...(opened && !t.chats?.includes(opened) ? [opened] : [])];
+  const chats = chatIds.map((sid, i) => ({ sid, role: `chat:${sid}`, label: chatIds.length > 1 ? `Agent ${i + 1}` : "Agent", chat: true }));
+  // A part's question to its parent's scoper, which answers it from there.
+  const parent = byId[t.parent];
+  const lent =
+    t.scopeQuestion && t.stage !== "scope" && shown === t.stage && parent?.sessions?.scope
+      ? [{ sid: parent.sessions.scope, role: "parent-scope", label: `${t.parent}'s scoper`, working: parent.owner === "scope" && parent.working }]
+      : [];
+  const agents = [...lent, ...stageAgents(t, shown, useReviewName()), ...chats];
+  const busy = (a) => a.working ?? (a.role === t.owner && shown === t.stage && t.working);
+  // The agents open by themselves only on an agent at work in the ticket's
+  // stage, and stay open once it stops while the reader is here.
+  const working = t.working || lent.some((a) => a.working);
+  const [sawWorking, setSawWorking] = useState({});
   useEffect(() => {
-    if (!t.askingSession) return;
+    if (working) setSawWorking((s) => (s[t.stage] ? s : { ...s, [t.stage]: true }));
+  }, [working, t.stage]);
+  // An agent asking while the reader is elsewhere in the ticket is said in a
+  // bar, not taken to: that would lose their place.
+  const answer = () => {
     setView(t.askingStage);
     setChosen(t.askingSession);
-  }, [t.askingSession, t.askingStage]);
-  const shown = canView(t, view) ? view : t.stage;
-  const agents = stageAgents(t, shown, useReviewName());
-  const open = !!t.askingSession || (panes[shown] ?? !(shown === "review" || shown === "merged" || !agents.length));
-  const setPaneOpen = (on) => setPanes((p) => ({ ...p, [shown]: on }));
+    setAnswering(t.askingStage);
+  };
   const choose = (sid) => {
     setChosen(sid);
-    setPaneOpen(true);
+    setPaneOpen(true, chatIds.includes(sid));
   };
-  // A part's question asked of its parent's scoper, while that scoper asks the reader.
-  const earlier = (t.askingSession && t.scopeQuestion && t.parent ? [{ sid: t.askingSession, label: `${t.parent}'s scoper` }] : []).filter(
-    (r) => !agents.some((a) => a.sid === r.sid),
-  );
+  const openChat = () =>
+    api.openChat(t.id).then(
+      ({ id: sid }) => (setOpened(sid), choose(sid), act(Promise.resolve())),
+      (e) => act(Promise.reject(e)),
+    );
+  const removeChat = (a) => {
+    if (!confirm(`Remove ${a.label} from ${t.id}? It stops if it's working, and its conversation leaves the ticket and the session list.`)) return;
+    setChosen(null);
+    if (opened === a.sid) setOpened(null);
+    act(api.removeChat(t.id, a.sid));
+  };
   // An earlier round's reviewer is shown under the reviewer's tab.
   const tabOf = (sid) => agents.find((a) => a.sid === sid || a.rounds?.some((r) => r.sid === sid));
-  const picked = chosen && (tabOf(chosen) ? { ...tabOf(chosen), sid: chosen } : earlier.find((a) => a.sid === chosen));
-  const current = picked || agents.find((a) => a.role === stageAgent(t, shown)) || agents[0];
+  const picked = chosen && tabOf(chosen) && { ...tabOf(chosen), sid: chosen };
+  const current = picked || lent[0] || agents.find((a) => a.role === stageAgent(t, shown)) || agents[0];
   const sid = current?.sid;
   const inbox = t.stage === "inbox";
+  // Folded or not, the reader's agents are so on every tab; the stage's, per stage.
+  const open = answering === shown || (current?.chat ? (panes.chat ?? true) : (panes[shown] ?? (shown === t.stage && !!sawWorking[shown] && agents.length > 0)));
+  function setPaneOpen(on, chat = current?.chat) {
+    if (!on) setAnswering(null);
+    setPanes((p) => ({ ...p, [chat ? "chat" : shown]: on }));
+  }
   // What the session shown here says is seen here, not raised as a notice.
   useEffect(() => {
     onLooking?.((open && sid) || null);
     return () => onLooking?.(null);
   }, [sid, open, onLooking]);
+  // Where in the ticket the reader is, for the Ask panel to say.
+  const agentShown = (open && current?.label) || "";
+  useEffect(() => {
+    onView?.({ id: t.id, view: shown, agent: agentShown, sid: open ? sid : null });
+    return () => onView?.(null);
+  }, [t.id, shown, agentShown, sid, open, onView]);
   const pick = (stage) => {
     setView(stage);
-    setChosen(null);
+    setChosen((c) => (chatIds.includes(c) ? c : null));
   };
+  // In the queue, or else the way into it.
+  const at = queue.indexOf(t.id);
+  const step = (by) => {
+    const next = at < 0 ? queue[by > 0 ? 0 : queue.length - 1] : queue[at + by];
+    if (next) onOpenTicket(next);
+  };
+  const keyRef = useRef(null);
+  keyRef.current = (e) => {
+    if (isTyping(e.target) || document.querySelector(".backdrop") || e.target.closest?.(".composer, .board-session, [aria-expanded='true']")) return;
+    if (e.key === "Escape" && !e.altKey && !e.metaKey && !e.ctrlKey) onClose();
+    else if (e.altKey && !e.metaKey && !e.ctrlKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) step(e.key === "ArrowUp" ? -1 : 1);
+    else return;
+    e.preventDefault();
+  };
+  useEffect(() => {
+    if (!keys) return;
+    const onKey = (e) => keyRef.current(e);
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [keys]);
+  const s = cardState(t, byId);
+  // Who asks, as the bar names them.
+  const asker = t.askingSession && (Object.entries(t.sessions || {}).find(([, x]) => x === t.askingSession)?.[0] || (t.parent && t.scopeQuestion ? "parent" : ""));
+  const askerName = !asker ? "An agent" : asker === "parent" ? `${t.parent}'s scoper` : `The ${(ROLE_NAME[asker] || asker).toLowerCase()}`;
+  const there = t.askingSession && shown === t.askingStage && open && sid === t.askingSession;
+  // The document on screen, and the one the ticket's own stage is about.
+  const doc = STAGE_VIEW[shown][0];
+  const away = doc !== STAGE_VIEW[t.stage][0] && !t.archived && !t.task;
 
   return (
-    <Modal onClose={onClose} wide={!inbox} className={cx("board-ticket", inbox && "narrow", !inbox && full && "full")}>
+    <div className={cx("board-ticket", inbox && "narrow")}>
       {/* A path named in the ticket - its documents, its diff, what its agents say - is
           the worktree's, not this checkout's; caught first, so it opens once, there. */}
       <div
@@ -1232,34 +2120,84 @@ function TicketModal({ id, summary, byId, known, drives, models, session, onOpen
         }}
       >
       <div className="board-ticket-head">
-        <span className="board-id">{t.id}</span>
-        <span className="board-ticket-title">{t.title}</span>
+        <button className="ghost board-back" title="Back to the board (Esc)" onClick={onClose}>
+          <IconBack size={13} />
+          Board
+        </button>
+        <span className="board-id" title={t.branch ? `Branch ${t.branch}` : undefined}>
+          {t.id}
+        </span>
+        <span className="board-ticket-title" title={t.title}>
+          {t.title}
+        </span>
         <PRBadge t={t} />
-        {t.branch && <span className="board-branch">{t.branch}</span>}
+        <span className={cx("board-at", needsYou(s) && !t.archived && "needs", s?.kind === "problem" && "problem")} title="The stage the ticket is in, and where it stands">
+          {t.task
+            ? `Task · ${t.archived ? "archived" : t.stage === "merged" ? "done" : t.doing ? "doing" : "to do"}${s && !["Done", "Doing"].includes(s.text) ? ` · ${s.text}` : ""}`
+            : t.archived
+            ? `Archived · in ${LABEL[t.stage]}`
+            : t.proposed
+              ? `Proposed part of ${t.parent}`
+              : s?.text.startsWith(LABEL[t.stage])
+                ? s.text
+                : `In ${LABEL[t.stage]}${s ? ` · ${s.text}` : ""}`}
+        </span>
         <span className="spacer" />
+        {queue.length > 0 && (
+          <span className="board-queue">
+            <span className="board-muted">{at < 0 ? `${queue.length} waiting on you` : `${at + 1} of ${queue.length} waiting on you`}</span>
+            <button className="ghost" disabled={at === 0} title={`The one before (${altKey}+↑)`} onClick={() => step(-1)}>
+              ↑
+            </button>
+            <button className="ghost" disabled={at === queue.length - 1} title={`The next (${altKey}+↓)`} onClick={() => step(1)}>
+              ↓
+            </button>
+          </span>
+        )}
         {/* The Inbox holds your own words until it moves on; past it, the agents' ticket is changed by commenting. */}
         {drives && inbox && !t.archived && !editing && (
-          <button className="btn" title="Change its title or description" onClick={() => setEditing({ title: t.title, request: t.request || "" })}>
-            Edit
+          <button className="ghost" aria-label="Edit" title="Edit its title or description" onClick={() => setEditing({ title: t.title, request: t.request || "" })}>
+            <IconEdit size={13} />
           </button>
         )}
-        {drives && (
+        {drives && t.archived && (
+          <button className="btn" title="Put it back on the board where it was" onClick={() => act(api.patchTicket(t.id, { archived: false }))}>
+            Restore
+          </button>
+        )}
+        {/* Moved back to the Inbox, a ticket keeps what its agents did, which this clears too. */}
+        {drives && !t.task && (!inbox || t.startedAt || t.children?.length > 0) && !t.parent && t.stage !== "merged" && !t.merging && (
           <button
-            className="btn"
-            title={t.archived ? "Put it back on the board where it was" : "Put it out of the board's way; its agents stop, its worktree stays"}
-            onClick={() => act(api.patchTicket(t.id, { archived: !t.archived }))}
+            className="ghost"
+            aria-label="Start over"
+            title="Start over: back to the Inbox as you filed it; everything its agents did goes, its parts and slices too"
+            onClick={() => {
+              const under = (id) => Object.values(byId).filter((x) => x.parent === id).flatMap((x) => [x, ...under(x.id)]);
+              const parts = under(t.id).length;
+              const family = new Set([t.id, ...under(t.id).map((x) => x.id)]);
+              const follows = Object.values(byId).filter((x) => family.has(x.from) && !family.has(x.id)).length;
+              const lines = [
+                `Start ${t.id} over? It ${inbox ? "stays in" : "goes back to"} the Inbox as you filed it: your title, request, labels, priority and images stay.`,
+                `Gone for good: its ticket and plan with their versions, its agents' sessions, comments, answers and reviews, and its worktree and branch.`,
+                parts && `Its ${parts} ${t.sliced ? "slices" : "parts"} are deleted the same way.`,
+                follows && `The ${follows === 1 ? "follow-up" : `${follows} follow-ups`} you filed from it stay, as tickets of their own; ones suggested and not yet filed go.`,
+                t.pr && `Its pull request #${t.pr} stays open on GitHub, with the branch pushed there: close it yourself.`,
+              ];
+              if (confirm(lines.filter(Boolean).join("\n\n"))) act(api.startOver(t.id)).then(() => setView("inbox"));
+            }}
           >
-            {t.archived ? "Restore" : "Archive"}
+            <IconUndo size={13} />
           </button>
         )}
-        {!inbox && (
-          <button className="ghost" title={full ? "Back to a dialog over the board" : "Fill the window"} aria-pressed={full} onClick={() => setFull(!full)}>
-            {full ? <IconShrink size={13} /> : <IconFullScreen size={13} />}
+        {drives && !t.archived && (
+          <button className="ghost" aria-label="Archive" title="Archive: out of the board's way; its agents stop, its worktree stays" onClick={() => act(api.patchTicket(t.id, { archived: true }))}>
+            <IconArchive size={13} />
           </button>
         )}
         {drives && (
           <button
             className="ghost"
+            aria-label="Delete"
             title="Delete the ticket, its worktree and its branch"
             onClick={() => {
               const parts = (t.children || []).filter((id) => byId[id]?.proposed).length;
@@ -1275,18 +2213,35 @@ function TicketModal({ id, summary, byId, known, drives, models, session, onOpen
       </div>
       <div className="board-ticket-labels">
         {drives && <PriorityPick t={t} act={act} />}
-        {drives && !inbox && <RiskPick t={t} act={act} />}
+        {t.task && <DuePick t={t} drives={drives && !t.archived} act={act} />}
         {drives && !inbox && !t.archived && t.stage !== "merged" && <MergePick t={t} act={act} />}
         <LabelEditor labels={t.labels} known={known} onChange={(labels) => act(api.patchTicket(t.id, { labels }))} />
         <Related t={t} byId={byId} onOpen={onOpenTicket} onWaits={drives && !t.archived ? (after) => act(api.patchTicket(t.id, { after })) : undefined} />
       </div>
-      <NothingNote t={t} />
-      <Suggested t={t} drives={drives} act={act} known={known} />
-      <Parts t={t} byId={byId} onOpen={onOpenTicket} drives={drives && !t.archived} act={act} />
-      <Steps t={t} shown={shown} onPick={pick} />
-      <div className={cx("board-split", inbox && "single", !inbox && !open && "folded")}>
+      {!t.task && <Steps t={t} shown={shown} onPick={pick} />}
+      <div ref={splitRef} className={cx("board-split", !open && "folded")} style={open && agentW > 0 ? { gridTemplateColumns: agentColumns(agentW) } : undefined}>
         <div className="board-doc-pane">
-          <div className="board-doc-body">
+          {away && (
+            <div className="board-away">
+              <span>
+                {INDEX[shown] < INDEX[t.stage] ? `Reading ${LABEL[shown]}, which the ticket has moved on from.` : `Reading ${LABEL[shown]} as it was before the ticket went back to ${LABEL[t.stage]}.`} It is in <b>{LABEL[t.stage]}</b>
+                {s ? `: ${/^[A-Z][a-z]/.test(s.text) ? s.text.charAt(0).toLowerCase() + s.text.slice(1) : s.text}` : ""}.
+              </span>
+            </div>
+          )}
+          {t.askingSession && !there && (
+            <div className="board-away asking">
+              <span className="board-dot needs" />
+              <span>{askerName} is asking you something.</span>
+              <button className="primary" onClick={answer}>
+                Answer
+              </button>
+            </div>
+          )}
+          <Reading key={`${t.id}:${doc}`} id={t.id} doc={doc} on={!editing && (doc === "ticket" || doc === "plan")} version={data.docs?.[doc] ? `${t.startedAt || ""}#${(data.versions?.[doc]?.length || 0) + 1}` : ""}>
+            <NothingNote t={t} />
+            <Suggested t={t} drives={drives} act={act} known={known} />
+            <Parts t={t} byId={byId} onOpen={onOpenTicket} drives={drives && !t.archived} act={act} />
             {editing ? (
               <InboxEdit
                 draft={editing}
@@ -1296,39 +2251,58 @@ function TicketModal({ id, summary, byId, known, drives, models, session, onOpen
               />
             ) : (
             <PendingCode.Provider value={pendingCtx}>
-              <Doc t={t} remote={data.remote} docs={data.docs} versions={data.versions} mockups={data.mockups} parent={data.parent} tab={STAGE_VIEW[shown][0]} models={models} drives={drives} act={act} onSession={choose} onOpenFile={onOpenFile} onSymbol={onSymbol} onOpenCode={onOpenCode} changes={data.changes} commits={data.commits} />
+              <Doc t={t} remote={data.remote} docs={data.docs} versions={data.versions} mockups={data.mockups} parent={data.parent} tab={doc} models={models} drives={drives} act={act} reload={data.reload} onSession={choose} onOpenFile={onOpenFile} onSymbol={onSymbol} onOpenCode={onOpenCode} changes={data.changes} commits={data.commits} />
             </PendingCode.Provider>
             )}
-          </div>
+          </Reading>
         </div>
-        {!inbox && !open && (
+        {!open && (
           <div className="board-agent-rail">
-            <button className="ghost board-rail-open" title="Show the agents" onClick={() => setPaneOpen(true)}>
-              <IconPanelOpen size={14} />
-            </button>
-            {(agents.length ? agents : [{ sid: "", label: "No agent" }]).map((a) => (
-              <button key={a.sid || "none"} className="board-rail-agent" title={a.sid ? `Talk to the ${a.label.toLowerCase()}` : "No agent worked on this stage"} disabled={!a.sid} onClick={() => choose(a.sid)}>
-                {a.role === t.owner && shown === t.stage && t.working && <span className="board-spin" />}
+            {agents.length > 0 && (
+              <button className="ghost board-rail-open" title="Show the agents" onClick={() => setPaneOpen(true)}>
+                <IconPanelOpen size={14} />
+              </button>
+            )}
+            {agents.map((a) => (
+              <button
+                key={a.sid}
+                className="board-rail-agent"
+                title={a.chat ? "Talk to the agent you opened on this ticket" : a === lent[0] ? `Talk to ${a.label}, which answers the planner's question` : `Talk to the ${a.label.toLowerCase()}`}
+                onClick={() => choose(a.sid)}
+              >
+                {busy(a) && <span className="board-spin" />}
                 <span>{a.label}</span>
               </button>
             ))}
+            {drives && !t.archived && (
+              <button className="ghost board-rail-add" title="Open an agent to talk this ticket over with; it stays with the ticket, on every tab" onClick={openChat}>
+                <IconPlus size={14} />
+              </button>
+            )}
           </div>
         )}
-        {!inbox && open && (
+        {open && (
           <div className="board-session-pane">
+            <div
+              className="side-resize board-agent-resize"
+              title="Drag to resize, double-click to reset"
+              {...resize}
+              onDoubleClick={() => {
+                splitRef.current.style.gridTemplateColumns = "";
+                setAgentW(0);
+              }}
+            />
             <div className="board-pane-head">
               {/* At the edge between the panes, which the agents fold away from. */}
-              {!t.askingSession && (
-                <button className="ghost board-pane-fold" title="Fold the agents to the side, giving the page the room" onClick={() => setPaneOpen(false)}>
-                  <IconPanelFold size={14} />
-                </button>
-              )}
+              <button className="ghost board-pane-fold" title="Fold the agents to the side, giving the page the room" onClick={() => setPaneOpen(false)}>
+                <IconPanelFold size={14} />
+              </button>
               {/* A stage two agents work in names both, to switch between. */}
-              {agents.length > 1 && !earlier.includes(current) ? (
+              {agents.length > 1 ? (
                 <span className="board-agents">
                   {agents.map((a) => {
                     const on = a.role === current?.role;
-                    const spin = a.role === t.owner && shown === t.stage && t.working && <span className="board-spin" />;
+                    const spin = busy(a) && <span className="board-spin" />;
                     // A reviewer of several rounds, shown, is its own picker of them.
                     return on && a.rounds?.length > 1 ? (
                       <Picker
@@ -1367,25 +2341,33 @@ function TicketModal({ id, summary, byId, known, drives, models, session, onOpen
                 </span>
               ) : (
                 <>
-                  {current && current.role === t.owner && shown === t.stage && t.working && <span className="board-spin" />}
+                  {current && busy(current) && <span className="board-spin" />}
                   <span className="board-pane-title">{current?.label || "No agent"}</span>
                 </>
               )}
-              {earlier.includes(current) && (
-                <button className="btn" onClick={() => setChosen(null)}>
-                  Back
+              <span className="spacer" />
+              {drives && current?.chat && (
+                <button className="ghost board-pane-remove" aria-label={`Remove ${current.label}`} title={`Remove ${current.label} from the ticket`} onClick={() => removeChat(current)}>
+                  <IconTrash size={13} />
+                </button>
+              )}
+              {drives && !t.archived && (
+                <button className="ghost board-pane-add" title="Open another agent to talk this ticket over with; it stays with the ticket, on every tab" onClick={openChat}>
+                  <IconPlus size={14} />
                 </button>
               )}
             </div>
             <div className="board-session">
-              {sid ? session(sid) : <div className="board-empty">{shown === t.stage ? "No agent has started on this stage yet." : "No agent worked on this stage."}</div>}
+              {sid ? (
+                session(sid, current?.chat ? "Talk this ticket over. The agent knows which ticket it is and reads it as it stands, with its code; moving it on stays with its stage agents." : undefined)
+              ) : <div className="board-empty">{shown === t.stage ? "No agent has started on this stage yet." : "No agent worked on this stage."}</div>}
             </div>
           </div>
         )}
       </div>
-      <Foot t={t} remote={data.remote} drives={drives} models={models} onMove={onMove} act={act} codePending={codePending} onSent={toBuilder} slices={countSlices(data.docs?.plan)} />
+      <Foot t={t} remote={data.remote} drives={drives} models={models} onMove={onMove} act={act} codePending={codePending} onSent={toBuilder} slices={countSlices(data.docs?.plan)} away={away} onGo={() => pick(t.stage)} />
       </div>
-    </Modal>
+    </div>
   );
 }
 
@@ -1415,10 +2397,139 @@ export function Steps({ t, shown, onPick }) {
             <span>
               {cls === "past" && <IconCheck size={10} />}
               {l}
+              {i === now && <span className="board-step-now">now</span>}
             </span>
           </button>
         );
       })}
+    </div>
+  );
+}
+
+const WORDS_A_MINUTE = 230;
+
+// outlineOf is a document's parts, in order: its headings, a folded section
+// as one, and the boxes after it marked data-outline; not what boxes beside
+// it, as the parent's ticket, hold.
+function outlineOf(root) {
+  const items = [];
+  for (const el of root.querySelectorAll(".md-preview :is(h1, h2, h3), .md-preview details > summary, [data-outline]")) {
+    if (el.matches("[data-outline]")) items.push({ el, name: el.dataset.outline });
+    else if (el.closest(".board-box")) continue;
+    else if (el.matches("summary")) {
+      if (!el.parentElement.parentElement.closest("details")) items.push({ el: el.parentElement, name: el.textContent.trim() });
+    } else if (!el.closest("details")) items.push({ el, name: el.textContent.trim(), sub: el.tagName === "H3" });
+  }
+  // A fold repeated through the document, as each slice's notes for the builder, is no landmark.
+  const seen = (name) => items.filter((it) => it.name === name).length;
+  return items.filter((it) => it.name && (!it.el.matches("details") || seen(it.name) === 1));
+}
+
+// Reading is the stage's page, scrolled. On a document it says where the
+// reader is: an outline marking the part they are in and those read, how far
+// through and how long is left, and their place, kept by ticket and document,
+// come back to quietly while the document is the same version.
+function Reading({ id, doc, on, version, children }) {
+  const ref = useRef(null);
+  const [saved, setSaved] = usePersisted(`board:read:${id}:${doc}`, null, { folder: true });
+  const [items, setItems] = useState([]);
+  const [at, setAt] = useState({ i: -1, frac: 0 });
+  const [words, setWords] = useState(0);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const restored = useRef(false);
+  const saveTimer = useRef(0);
+
+  const measure = useCallback(() => {
+    const root = ref.current;
+    if (!root) return;
+    const max = root.scrollHeight - root.clientHeight;
+    const top = root.getBoundingClientRect().top;
+    let i = -1;
+    const frac = max > 0 ? root.scrollTop / max : 1;
+    // At the end, the last part on screen is where they are, however short.
+    const line = frac > 0.995 ? root.clientHeight - 24 : 64;
+    itemsRef.current.forEach((it, k) => {
+      if (it.el.isConnected && it.el.getBoundingClientRect().top - top <= line) i = k;
+    });
+    setAt({ i, frac });
+  }, []);
+
+  useEffect(() => {
+    const root = ref.current;
+    if (!on || !root) return;
+    let frame = 0;
+    const build = () => {
+      frame = 0;
+      setItems(outlineOf(root));
+      const main = root.querySelector(".board-commentable, .board-version");
+      // Folded parts count too: they are there to be read.
+      setWords((main?.textContent || "").split(/\s+/).filter(Boolean).length);
+      measure();
+    };
+    build();
+    const mo = new MutationObserver(() => (frame ||= requestAnimationFrame(build)));
+    mo.observe(root, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["open"] });
+    return () => (mo.disconnect(), cancelAnimationFrame(frame));
+  }, [on, measure]);
+
+  // Once the document has come, and is long enough to be where they were.
+  useEffect(() => {
+    const root = ref.current;
+    if (!on || !root || restored.current || !version) return;
+    if (!saved || saved.top < 200 || saved.v !== version) {
+      restored.current = true;
+      return;
+    }
+    const tryIt = () => {
+      if (restored.current || root.scrollHeight - root.clientHeight < saved.top) return false;
+      restored.current = true;
+      root.scrollTop = saved.top;
+      return true;
+    };
+    if (tryIt()) return;
+    const ro = new ResizeObserver(tryIt);
+    for (const c of root.children) ro.observe(c);
+    const give = setTimeout(() => ((restored.current = true), ro.disconnect()), 4000);
+    return () => (ro.disconnect(), clearTimeout(give));
+  }, [on, version, saved, items.length]);
+
+  const onScroll = () => {
+    measure();
+    if (!on || !restored.current) return;
+    clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => {
+      const root = ref.current;
+      if (root) setSaved({ top: Math.round(root.scrollTop), v: version });
+    }, 600);
+  };
+  const go = (el) => {
+    const root = ref.current;
+    if (el.matches("details")) el.open = true;
+    root.scrollTo({ top: el.getBoundingClientRect().top - root.getBoundingClientRect().top + root.scrollTop - 8, behavior: "smooth" });
+  };
+  const outlined = on && items.length >= 3;
+  const left = Math.round(((1 - at.frac) * words) / WORDS_A_MINUTE);
+  return (
+    <div className={cx("board-reading", outlined && "outlined")}>
+      {outlined && (
+        <nav className="board-outline" aria-label="Parts of the document">
+          <div className="board-outline-where">{at.frac > 0.995 ? "Read to the end" : `${Math.round(at.frac * 100)}%${words >= 300 ? ` · ~${Math.max(1, left)} min left` : ""}`}</div>
+          {items.map((it, k) => (
+            <button key={k} className={cx(it.sub && "sub", k === at.i && "on", k < at.i && "read")} onClick={() => go(it.el)} title={it.name}>
+              {it.name}
+            </button>
+          ))}
+        </nav>
+      )}
+      <div className="board-doc-body" ref={ref} onScroll={onScroll}>
+        {on && (
+          <div className="board-progress" aria-hidden="true">
+            <i style={{ width: `${at.frac * 100}%` }} />
+          </div>
+        )}
+        {children}
+      </div>
     </div>
   );
 }
@@ -1669,55 +2780,205 @@ const ASKED = {
   planner: { open: "scopeQuestion", from: "Plan", waits: "the plan waits", during: "planning", answerer: "scoper" },
 };
 
-function Asked({ t, asker }) {
+// AskedOpen is the question waiting, as it was put, at the top of the page.
+function AskedOpen({ t, asker, onOpenFile }) {
   const a = ASKED[asker];
   const open = t[a.open];
+  if (!open) return null;
   return (
-    <>
-      {open && (
-        <div className="board-box open">
-          <div className="board-box-head">
-            Question from {a.from} · {a.waits}
-          </div>
-          <p>{open.text}</p>
-        </div>
-      )}
-      {(t.answered || [])
-        .filter((q) => (q.asker || "builder") === asker)
-        .map((q, i) => (
-          <div key={i} className="board-box">
-            <div className="board-box-head">
-              Added during {a.during} · {q.by === "you" ? "answered by you" : `answered by the ${a.answerer} from ${q.source}`}
-            </div>
-            <p>
-              <b>The {asker} asked:</b> {q.text}
-            </p>
-            <p>
-              <b>Answer:</b> {q.answer}
-            </p>
-          </div>
-        ))}
-    </>
+    <div className="board-box open">
+      <div className="board-box-head">
+        Question from {a.from} · {a.waits}
+      </div>
+      <Markdown text={open.text} onOpenFile={onOpenFile} />
+    </div>
   );
 }
 
-// OriginalRequest is the reader's words the ticket began from. Once a ticket
-// is written from them, a long one keeps to its first lines until asked.
-function OriginalRequest({ text, long, onOpenFile }) {
-  const [all, setAll] = useState(false);
-  const folds = long && text.split("\n").length + text.length / 100 > 6;
+// listed is an answer typed as "1) … 2) …" on one line, as the list it is.
+const listed = (text) => (/^\s*1\)\s/.test(text) ? text.replace(/(^|\s)(\d+)\)\s/g, (_, at, n) => `${at ? "\n" : ""}${n}. `) : text);
+
+// AskedDone is the questions answered, folded under the document: it took
+// the answers in, so they are its history.
+function AskedDone({ t, asker, onOpenFile }) {
+  const a = ASKED[asker];
+  const done = (t.answered || []).filter((q) => (q.asker || "builder") === asker);
+  const [open, setOpen] = useState(false);
+  if (!done.length) return null;
+  const byYou = done.every((q) => q.by === "you");
   return (
-    <>
-      <h4>Original request</h4>
-      <div className={cx("board-orig", folds && !all && "folded")}>
+    <div className="board-box board-asked" data-outline={byYou ? "Decided with you" : `Answered during ${a.during}`}>
+      <div className="board-box-head board-review-head">
+        <button className="board-fold" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? <IconChevronDown size={10} /> : <IconChevron size={10} />}
+          {byYou ? "Decided with you" : `Answered during ${a.during}`}
+        </button>
+        <span className="board-muted">
+          {done.length === 1 ? `the ${asker}'s question` : `${done.length} of the ${asker}'s questions`}, taken into the {asker === "planner" ? "ticket" : "plan"}
+        </span>
+      </div>
+      {open &&
+        done.map((q, i) => (
+          <div key={i} className="board-qa">
+            <div className="board-qa-who">The {asker} asked</div>
+            <Markdown text={q.text} onOpenFile={onOpenFile} />
+            <div className="board-qa-who">{q.by === "you" ? "You answered" : `The ${a.answerer} answered, from ${q.source}`}</div>
+            <div className="board-qa-answer">
+              <Markdown text={listed(q.answer)} onOpenFile={onOpenFile} />
+            </div>
+          </div>
+        ))}
+    </div>
+  );
+}
+
+// OriginalRequest is the reader's words the ticket began from: the page until
+// a ticket is written from them, then under it, out of the way already.
+// Checklist is a task's steps: ticked, added, changed and taken off here, or
+// by its agent. What is changed shows at once, ahead of the board's next read.
+function Checklist({ t, drives, act }) {
+  const [shown, setShown] = useState(null); // the list as last changed here
+  const pending = useRef(0);
+  const [adding, setAdding] = useState("");
+  const [editing, setEditing] = useState(-1);
+  const items = shown ?? t.checklist ?? [];
+  const save = (list) => {
+    setShown(list);
+    pending.current++;
+    act(api.patchTicket(t.id, { checklist: list })).finally(() => --pending.current || setShown(null));
+  };
+  if (!items.length && !drives) return null;
+  const done = items.filter((c) => c.done).length;
+  const add = () => {
+    if (!adding.trim()) return;
+    save([...items, { text: adding.trim() }]);
+    setAdding("");
+  };
+  return (
+    <div className="board-checklist">
+      <h4>
+        Checklist
+        {items.length > 0 && <span className="board-col-n">{done} of {items.length}</span>}
+      </h4>
+      {items.map((c, i) => (
+        <div key={i} className={cx("board-check", c.done && "done")}>
+          <input type="checkbox" checked={!!c.done} disabled={!drives} aria-label={c.text} onChange={() => save(items.with(i, { ...c, done: !c.done }))} />
+          {editing === i ? (
+            <input
+              autoFocus
+              className="board-check-edit"
+              defaultValue={c.text}
+              onBlur={(e) => {
+                setEditing(-1);
+                const text = e.target.value.trim();
+                if (text && text !== c.text) save(items.with(i, { ...c, text }));
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") e.currentTarget.blur();
+                else if (e.key === "Escape") (e.stopPropagation(), (e.currentTarget.value = c.text), e.currentTarget.blur());
+              }}
+            />
+          ) : (
+            <span className="board-check-text" onClick={() => drives && setEditing(i)}>
+              {c.text}
+            </span>
+          )}
+          {drives && (
+            <button className="ghost board-check-x" aria-label={`Take off "${c.text}"`} title="Take it off" onClick={() => save(items.filter((_, k) => k !== i))}>
+              <IconX size={10} />
+            </button>
+          )}
+        </div>
+      ))}
+      {drives && (
+        <input
+          className="board-check-add"
+          value={adding}
+          placeholder={items.length ? "Add a step" : "Add the steps it takes, one at a time"}
+          onChange={(e) => setAdding(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") add();
+            else if (e.key === "Escape") (e.stopPropagation(), setAdding(""), e.currentTarget.blur());
+          }}
+          onBlur={add}
+        />
+      )}
+    </div>
+  );
+}
+
+// TaskDoc is a task's Markdown document, which the reader writes here and
+// its agent with `dv ticket write ticket`; each saving keeps the last.
+function TaskDoc({ t, text, versions, drives, act, reload, onOpenFile }) {
+  const [draft, setDraft] = useState(null);
+  // Leaving it keeps what was written; only Cancel drops it. The editor stays
+  // until the saved text is there to show in its place.
+  const save = () =>
+    draft.trim() === (text || "").trim()
+      ? setDraft(null)
+      : act(api.patchTicket(t.id, { doc: draft }))
+          .then(() => reload?.())
+          .then(() => setDraft(null));
+  if (draft !== null) {
+    return (
+      <div className="board-task-doc" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && save()}>
+        <h4>Document</h4>
+        <textarea
+          autoFocus
+          className="board-task-edit"
+          rows={18}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (((e.metaKey || e.ctrlKey) && e.key === "Enter") || e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              save();
+            }
+          }}
+          placeholder="Markdown: notes, links, what to send, a draft to work on"
+        />
+        <div className="board-edit-foot">
+          <button className="btn" onClick={() => setDraft(null)}>
+            Cancel
+          </button>
+          <button className="primary" onClick={save} title={`Save (${isMac ? "⌘" : "Ctrl"}+Enter)`}>
+            Save
+          </button>
+        </div>
+      </div>
+    );
+  }
+  // A click edits it, but not one that follows a link, works its versions, or
+  // ends a selection being copied.
+  const edit = (e) => {
+    if (!drives || e.target.closest("a, button, input, details > summary") || String(window.getSelection() || "")) return;
+    setDraft(text || "");
+  };
+  return (
+    <div className="board-task-doc">
+      <h4>Document</h4>
+      <div className={cx("board-task-body", drives && "editable")} title={drives ? "Click to edit" : undefined} onClick={edit}>
+        {text ? (
+          <Versioned doc="ticket" text={text} versions={versions} onOpenFile={onOpenFile}>
+            {(shown) => <Markdown text={shown} onOpenFile={onOpenFile} />}
+          </Versioned>
+        ) : (
+          <p className="board-muted">{drives ? "Click to write notes or a draft, or open an agent with + to draft it with you." : "Nothing yet."}</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function OriginalRequest({ text, after, onOpenFile, head = "Original request" }) {
+  return (
+    <div className="board-orig-wrap" data-outline={after ? head : undefined}>
+      <h4>{head}</h4>
+      <div className="board-orig">
         <Markdown text={text} onOpenFile={onOpenFile} />
       </div>
-      {folds && (
-        <button className="link board-orig-more" onClick={() => setAll((a) => !a)}>
-          {all ? "Show less" : "Show all"}
-        </button>
-      )}
-    </>
+    </div>
   );
 }
 
@@ -1878,37 +3139,65 @@ function Mockups({ paths }) {
   );
 }
 
-export function Doc({ t, remote, docs, versions, mockups, parent, changes, commits, tab, models, drives, act, onSession, onOpenFile: open, onSymbol: lookUp, onOpenCode }) {
+export function Doc({ t, remote, docs, versions, mockups, parent, changes, commits, tab, models, drives, act, reload, onSession, onOpenFile: open, onSymbol: lookUp, onOpenCode }) {
   const at = worktreeAt(t);
   const onOpenFile = open && ((path, line) => open(at + path, line));
   // Cmd/Ctrl+click on a name in the changes finds it in the worktree.
   const onSymbol = lookUp && at && ((name, path) => lookUp(name, at + path));
-  if (tab === "ticket") {
-    const take = (files) =>
-      readImages(files).then((got) => act(Promise.all(got.map((img) => api.addTicketImage(t.id, { mediaType: img.mediaType, data: img.data })))));
+  const take = (files) =>
+    readImages(files).then((got) => act(Promise.all(got.map((img) => api.addTicketImage(t.id, { mediaType: img.mediaType, data: img.data })))));
+  // A page images are pasted or dropped on, for the ticket.
+  const takesImages = {
+    className: "board-doc",
+    // Focusable, so a paste after clicking in it comes here.
+    tabIndex: -1,
+    onPaste: (e) => {
+      const files = drives ? pasted(e) : [];
+      if (!files.length || e.target.closest("input, textarea")) return;
+      e.preventDefault();
+      take(files);
+    },
+    onDragOver: (e) => drives && e.preventDefault(),
+    onDrop: (e) => {
+      const files = drives ? dropped(e) : [];
+      if (!files.length) return;
+      e.preventDefault();
+      take(files);
+    },
+  };
+  if (tab === "request") {
+    // A part's text is its ticket, which its parent's scoper wrote; a slice's, its plan's.
+    if (t.parent) {
+      return (
+        <div className="board-doc">
+          <p className="board-muted">{t.slice ? `A slice of ${t.parent}'s plan, made when that plan was approved; it never went through the Inbox.` : `A part of ${t.parent}, written by its scoper; it never went through the Inbox.`}</p>
+        </div>
+      );
+    }
+    if (t.task) {
+      return (
+        <div {...takesImages}>
+          {t.request && <OriginalRequest head="Description" text={t.request} onOpenFile={onOpenFile} />}
+          <Checklist t={t} drives={drives && !t.archived} act={act} />
+          <TaskDoc t={t} text={docs?.ticket} versions={versions?.ticket} drives={drives && !t.archived} act={act} reload={reload} onOpenFile={onOpenFile} />
+          <TicketImages t={t} drives={drives} act={act} />
+        </div>
+      );
+    }
     return (
-      <div
-        className="board-doc"
-        // Focusable, so a paste after clicking in it comes here.
-        tabIndex={-1}
-        onPaste={(e) => {
-          const files = drives ? pasted(e) : [];
-          if (!files.length || e.target.closest("input, textarea")) return;
-          e.preventDefault();
-          take(files);
-        }}
-        onDragOver={(e) => drives && e.preventDefault()}
-        onDrop={(e) => {
-          const files = drives ? dropped(e) : [];
-          if (!files.length) return;
-          e.preventDefault();
-          take(files);
-        }}
-      >
-        {/* A part's text is its ticket, written by the scoper, not a request in the reader's words. */}
-        {t.request && !t.parent && <OriginalRequest text={t.request} long={!!docs?.ticket} onOpenFile={onOpenFile} />}
+      <div {...takesImages}>
+        {t.request ? <OriginalRequest text={t.request} onOpenFile={onOpenFile} /> : <p className="board-muted">Filed with a title alone.</p>}
+        {t.stage === "inbox" && !docs?.ticket && <p className="board-muted">Scope turns this into the full ticket: the problem, what's out, edge cases, and how you'll know it's done.</p>}
         <TicketImages t={t} drives={drives} act={act} />
-        <Asked t={t} asker="planner" />
+      </div>
+    );
+  }
+  if (tab === "ticket") {
+    return (
+      <div {...takesImages}>
+        {/* Until the scoper writes the ticket, the reader's words are the page; after, they come under it. A part's text is its ticket, not a request in the reader's words. */}
+        {t.request && !t.parent && !docs?.ticket && <OriginalRequest text={t.request} onOpenFile={onOpenFile} />}
+        <AskedOpen t={t} asker="planner" />
         <Background parent={parent} onOpenFile={onOpenFile} />
         <CommentLog t={t} doc="ticket" drives={drives} act={act} />
         {docs?.ticket ? (
@@ -1918,9 +3207,12 @@ export function Doc({ t, remote, docs, versions, mockups, parent, changes, commi
             )}
           </Versioned>
         ) : (
-          <p className="board-muted">{t.stage === "inbox" ? "Scope turns this into the full ticket: the problem, what's out, edge cases, and how you'll know it's done." : "The scoper hasn't written the ticket yet."}</p>
+          <p className="board-muted">The scoper hasn't written the ticket yet.</p>
         )}
         {docs?.ticket && <Mockups paths={mockups} />}
+        <AskedDone t={t} asker="planner" onOpenFile={onOpenFile} />
+        {t.request && !t.parent && docs?.ticket && <OriginalRequest text={t.request} after onOpenFile={onOpenFile} />}
+        <TicketImages t={t} drives={drives} act={act} />
       </div>
     );
   }
@@ -1928,9 +3220,9 @@ export function Doc({ t, remote, docs, versions, mockups, parent, changes, commi
     return (
       <div className="board-doc">
         <PlanReview t={t} models={models} drives={drives} act={act} onSession={onSession} />
-        <Asked t={t} asker="builder" />
+        <AskedOpen t={t} asker="builder" />
         {/* A part's question waits in Plan, the stage on screen. */}
-        {t.stage === "plan" && t.scopeQuestion && <Asked t={{ ...t, answered: [] }} asker="planner" />}
+        {t.stage === "plan" && <AskedOpen t={t} asker="planner" />}
         <CommentLog t={t} doc="plan" drives={drives} act={act} />
         {docs?.plan ? (
           <Versioned doc="plan" text={docs.plan} versions={versions?.plan} onOpenFile={onOpenFile}>
@@ -1943,6 +3235,7 @@ export function Doc({ t, remote, docs, versions, mockups, parent, changes, commi
         )}
         {/* A ticket begun at Plan has its interface, and so its mock-ups, from the planner. */}
         {!docs?.ticket && <Mockups paths={mockups} />}
+        <AskedDone t={t} asker="builder" onOpenFile={onOpenFile} />
       </div>
     );
   }
@@ -3108,7 +4401,12 @@ function PickModel({ pick = {}, models, onPick }) {
   return <ModelPicker label={on?.label || modelName(pick.model)} models={menu} model={pick.model || ""} efforts={on?.efforts} effort={pick.effort} usual onPick={choose} />;
 }
 
-const PLAN_PHASE = { review: "Another model is reading the plan", judge: "The planner is weighing the findings", done: "Reviewed" };
+const PLAN_PHASE = {
+  review: "Another model is reading the plan",
+  judge: "The planner is weighing the findings",
+  recheck: "The reviewer is checking the planner's answers",
+  done: "Reviewed",
+};
 
 // PlanReview is another model's reading of the plan, and the planner's answer
 // to each finding; before a plan is handed on, whether there is one and who
@@ -3192,7 +4490,7 @@ function PlanReview({ t, models, drives, act, onSession }) {
                   </button>
                 )}
               </div>
-              <Findings findings={x.findings || []} />
+              <Findings findings={x.findings || []} phase={x.phase} />
             </div>
           ))
           .reverse()}
@@ -3210,31 +4508,48 @@ function countFindings(findings) {
   return `${findings.length} finding${findings.length === 1 ? "" : "s"}${how ? `: ${how}` : ""}`;
 }
 
-function Findings({ findings }) {
+// A failed answer loses its verdict while the planner weighs it again, so its
+// recheck shows on its own.
+function Findings({ findings, phase }) {
   return findings.map((f) => (
     <div key={f.id} className="board-finding">
       <div>
         <span className="board-fid">{f.id}</span> {f.text}
       </div>
-      {f.verdict && (
+      {(f.verdict || f.recheck) && (
         <div className="board-verdict">
-          <span className={cx("board-tag", f.verdict === "taken" ? "fixed" : "rejected")}>{f.verdict === "taken" ? "Taken" : "Rejected"}</span>
-          {f.reason}
+          {f.verdict && (
+            <>
+              <span className={cx("board-tag", f.verdict === "taken" ? "fixed" : "rejected")}>{f.verdict === "taken" ? "Taken" : "Rejected"}</span>
+              {f.reason}
+            </>
+          )}
+          {f.recheck === "holds" && <span className="board-ok"> ✓ {f.verdict === "taken" ? "holds" : "reviewer agrees"}</span>}
+          {f.recheck === "fails" && (
+            <span className="board-fails">
+              {" "}✕ {f.fails > 1 && `failed ${f.fails} times: `}
+              {f.note}
+            </span>
+          )}
+          {f.verdict && !f.recheck && phase === "recheck" && <span className="board-running"> Rechecking…</span>}
         </div>
       )}
     </div>
   ));
 }
 
-// ReviewsSettings is Settings' Board tab: whether low-risk tickets merge on
-// their own, and the repository's own reviews, run beside the built-in ones
-// by a reviewer each.
+// ReviewsSettings is Settings' Board tab: when merged tickets archive, and the
+// repository's own reviews, run beside the built-in ones by a reviewer each.
+// ARCHIVE_AFTER is the days dv leaves a merged ticket out before archiving it, unless set.
+const ARCHIVE_AFTER = 14;
+
 export function ReviewsSettings({ models }) {
   const [all, own, setOwn] = useReviews();
   const [fixed, setFixed] = usePref("repo", "board:reviewModels", NO_FIXED);
-  // Read by dv as a review settles.
-  const [autoLow, setAutoLow] = usePref("repo", "board:autoMergeLow", false);
+  const [archiveAfter, setArchiveAfter] = usePref("repo", "board:archiveAfter", ARCHIVE_AFTER);
   const [editing, setEditing] = useState(null); // the review as it was, {} for a new one
+  const [prompts, setPrompts] = useState(false);
+  const [rewritten] = usePref("repo", PROMPTS_PREF, NO_PROMPTS);
   const save = (r) => {
     setOwn((list) => {
       const i = list.findIndex((x) => x.key === r.key);
@@ -3248,14 +4563,21 @@ export function ReviewsSettings({ models }) {
     setFixed(({ [r.key]: _, ...rest }) => rest);
   };
   if (editing) return <ReviewForm review={editing} taken={all.map((r) => r.key)} onSave={save} onCancel={() => setEditing(null)} />;
+  if (prompts) return <PromptsEditor onDone={() => setPrompts(false)} />;
+  const changed = Object.keys(rewritten).length;
   return (
     <>
       <Setting
-        label="Low risk merges itself"
-        note="A ticket its planner rated low risk merges on its own once its agent review is clean and CI passes; you read it after. Off, it waits for your review like the rest."
-        value={autoLow}
-        onPick={setAutoLow}
-        choices={OFF_ON}
+        label="Archive merged tickets"
+        note="How long a merged ticket stays on the board's Merged shelf before it goes to Archived by itself. One with suggested follow-ups you haven't decided stays until you do."
+        value={archiveAfter}
+        onPick={setArchiveAfter}
+        choices={[
+          [7, "After a week"],
+          [14, "After 2 weeks"],
+          [30, "After a month"],
+          [0, "Never"],
+        ]}
       />
       <div className="settings-heading">Reviews</div>
       <div className="settings-note">
@@ -3301,6 +4623,98 @@ export function ReviewsSettings({ models }) {
         <button className="mini" onClick={() => setEditing({})}>
           <IconPlus size={12} /> New review
         </button>
+      </div>
+      <div className="settings-heading">Prompts</div>
+      <div className="settings-row">
+        <div className="settings-text">
+          <div>Agents' prompts</div>
+          <div className="settings-note">
+            What each agent is told, in full. Rewrite how they scope, plan, slice, build and review for this repository; the commands that hand a ticket on stay dv's.
+            {changed > 0 && ` ${changed} part${changed === 1 ? "" : "s"} rewritten.`}
+          </div>
+        </div>
+        <span className="settings-actions">
+          <button className="mini" onClick={() => setPrompts(true)}>
+            {changed ? "Edit" : "Show"}
+          </button>
+        </span>
+      </div>
+    </>
+  );
+}
+
+// PROMPTS_PREF is the repository's rewrites of its agents' prompt parts, { key: text }.
+const PROMPTS_PREF = "board:prompts";
+const NO_PROMPTS = {};
+
+// PromptsEditor shows a prompt as its agent gets it, for a made-up ticket:
+// dv's own words, which tie the agent to the board, greyed, and the parts the
+// repository may rewrite open to edit in place. A part shared by several
+// prompts is one rewrite for all of them.
+function PromptsEditor({ onDone }) {
+  const [page, setPage] = useState(null);
+  const [error, setError] = useState("");
+  const [which, setWhich] = useState("plan");
+  const [own, setOwn] = usePref("repo", PROMPTS_PREF, NO_PROMPTS);
+  useEffect(() => {
+    api.boardPrompts().then(setPage, (e) => setError(e.message));
+  }, []);
+  const head = (
+    <button className="mini" onClick={onDone}>
+      <IconBack size={12} /> Board settings
+    </button>
+  );
+  if (!page) return <div className="settings-row">{head}{error ? <span className="settings-note error">{error}</span> : <span className="board-muted">Loading…</span>}</div>;
+  const parts = Object.fromEntries(page.parts.map((p) => [p.key, p]));
+  const view = page.prompts.find((v) => v.key === which) || page.prompts[0];
+  const edits = (v) => v.segments.filter((g) => g.part && g.part in own).length;
+  const choices = page.prompts.map((v) => ({ id: v.key, label: v.name, tag: edits(v) ? "rewritten" : "" }));
+  // Back to dv's words is no rewrite, so the part follows dv's from then on.
+  const write = (key, text) => setOwn(({ [key]: _, ...rest }) => (text === parts[key].text.trim() ? rest : { ...rest, [key]: text }));
+  const reset = (key) => setOwn(({ [key]: _, ...rest }) => rest);
+  return (
+    <>
+      <div className="settings-row">
+        {head}
+        <span className="spacer" />
+        <Picker label={view.name} title="Which agent's prompt" choices={choices} value={view.key} onPick={setWhich} search down />
+      </div>
+      <div className="settings-note">
+        {view.note ? `${view.note} ` : ""}As sent for a made-up ticket, DV-12. Grey is dv's and stays; the boxes are yours to rewrite, or empty to leave out. Changes reach agents
+        as they start or are next told something.
+      </div>
+      <div className="prompt-doc">
+        {view.segments.map((g, i) => {
+          if (!g.part) {
+            const text = g.text.replace(/^\n+|\n+$/g, "");
+            return text.trim() && <div key={i} className="prompt-fixed">{text}</div>;
+          }
+          const p = parts[g.part];
+          const mine = g.part in own;
+          return (
+            <div key={i} className={cx("prompt-part", mine && "mine")}>
+              <div className="prompt-part-head">
+                <span>{p.name}</span>
+                {mine && <span className="board-tag">Rewritten</span>}
+                {!g.block && <span className="board-muted">runs on in its sentence</span>}
+                <span className="spacer" />
+                {mine && (
+                  <button className="mini" onClick={() => reset(g.part)}>
+                    <IconUndo size={12} /> dv's words
+                  </button>
+                )}
+              </div>
+              {p.note && <div className="settings-note">{p.note}</div>}
+              <textarea
+                value={own[g.part] ?? p.text.trim()}
+                placeholder={p.text ? "Left out" : "Nothing here yet. What you write is added to this agent's prompt."}
+                onChange={(e) => write(g.part, e.target.value)}
+                onKeyDown={(e) => e.stopPropagation()}
+                spellCheck={false}
+              />
+            </div>
+          );
+        })}
       </div>
     </>
   );
@@ -3351,7 +4765,7 @@ function ReviewForm({ review, taken, onSave, onCancel }) {
   const [r, setR] = useState(() => ({ name: "", prompt: "", on: true, ...review }));
   const edit = (patch) => setR((x) => ({ ...x, ...patch }));
   const ok = r.name.trim() && r.prompt.trim();
-  const save = () => ok && onSave({ ...r, key: r.key || reviewKey(r.name, [...taken, "risk", "main", "new"]), name: r.name.trim(), prompt: r.prompt.trim() });
+  const save = () => ok && onSave({ ...r, key: r.key || reviewKey(r.name, [...taken, "main", "new"]), name: r.name.trim(), prompt: r.prompt.trim() });
   const onKey = (e) => {
     e.stopPropagation();
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) save();
@@ -3529,8 +4943,11 @@ export function countSlices(plan) {
   return n;
 }
 
-// slices is the plan's count, for building it slice by slice.
-export function Foot({ t, remote, drives, models, onMove, act, codePending, onSent, slices = 0 }) {
+// slices is the plan's count, for building it slice by slice. away is the
+// reader on another stage's document than the ticket's own: what would
+// approve or move it on is a way to that document instead, so nothing is
+// approved unseen; sending back stays, being about the stage, not its page.
+export function Foot({ t, remote, drives, models, onMove, act, codePending, onSent, slices = 0, away = false, onGo }) {
   // The pull request description's, kept on disk as its box keeps them.
   const [prSaved, setPrSaved] = usePref("repo", `board:comments:${t.id}:pr`, null);
   // The button clicked while what it does is under way - pushing and opening a
@@ -3546,6 +4963,29 @@ export function Foot({ t, remote, drives, models, onMove, act, codePending, onSe
   if (!drives) return <div className="board-foot"><span className="board-muted">Open the main checkout's dv to move this ticket.</span></div>;
   if (t.archived) return <div className="board-foot"><span className="board-muted">Archived. Restore it to move it again.</span></div>;
   if (t.proposed) return <div className="board-foot"><span className="board-muted">A proposed part of {t.parent}: its planning starts once you approve {t.parent}'s split.</span></div>;
+  if (t.task) {
+    const done = t.stage === "merged";
+    return (
+      <div className="board-foot">
+        {!done && t.blocked?.length > 0 && <span className="board-muted">Waits for {t.blocked.join(", ")}.</span>}
+        <span className="spacer" />
+        {!done && (
+          <button className="btn" disabled={!!busy} onClick={() => run("doing", () => act(api.patchTicket(t.id, { doing: !t.doing })))}>
+            {t.doing ? "Not doing" : "Start"}
+          </button>
+        )}
+        {done ? (
+          <button className="btn" disabled={!!busy} onClick={() => run("inbox", () => onMove(t.id, "inbox"))}>
+            To do again
+          </button>
+        ) : (
+          <button className="primary" disabled={!!busy} onClick={() => run("merged", () => onMove(t.id, "merged"))}>
+            Mark done
+          </button>
+        )}
+      </div>
+    );
+  }
   const to = (stage, label, primary, doing) => {
     const button = (
       <button key={stage + label} className={primary ? "primary" : "btn"} disabled={!!busy} onClick={() => run(stage, () => onMove(t.id, stage))}>
@@ -3562,7 +5002,12 @@ export function Foot({ t, remote, drives, models, onMove, act, codePending, onSe
       </span>
     );
   };
-  const back = (stage) => to(stage, `Send back to ${LABEL[stage]}`);
+  const backs = [];
+  const back = (stage) => {
+    const b = to(stage, `Send back to ${LABEL[stage]}`);
+    backs.push(b);
+    return b;
+  };
   let hint = "";
   let buttons = [];
   if (t.nothing && t.stage !== "merged") {
@@ -3587,24 +5032,46 @@ export function Foot({ t, remote, drives, models, onMove, act, codePending, onSe
       if (t.question) hint = "The build resumes once the question is answered.";
       else if (t.scopeQuestion) hint = `The plan resumes once ${t.parent}'s scoper answers.`;
       else {
-        // Built slice by slice, a ticket each, once there are enough slices to be worth it.
+        // Built slice by slice, a ticket each, once there are enough slices to
+        // be worth it: one approval, with how it is built as its choice.
         const ready = t.ready && !t.working && !t.blocked?.length;
         const bySlice = slices >= 4;
         const early = earlyMove(t, "build");
+        const sliced = () => (!early || confirm(early)) && run("slices", () => act(api.slicePlan(t.id, !!early)));
+        const whole = () => run("build", () => onMove(t.id, "build"));
+        const ways = [
+          { id: "slices", label: `Build as ${slices} slices`, description: "A ticket for each slice, built and reviewed one after another into this ticket's branch; one pull request once the last is in", go: sliced },
+          { id: "whole", label: "Build in one go", description: "One builder, one pull request", go: whole },
+        ];
+        const [first, other] = bySlice ? ways : ways.reverse();
+        const role = MOVE_STARTS.build;
         buttons = [
           INDEX[t.started] <= INDEX.scope && back("scope"),
-          slices >= 2 && (
-            <button
-              key="slices"
-              className={ready && bySlice ? "primary" : "btn"}
-              disabled={!!busy}
-              title={`A ticket for each of its ${slices} slices, built and reviewed one after another into this ticket's branch; one pull request once the last is in`}
-              onClick={() => (!early || confirm(early)) && run("slices", () => act(api.slicePlan(t.id, !!early)))}
-            >
-              {working("slices", "Approve and build slice by slice", "Making the slices…")}
-            </button>
+          slices >= 2 ? (
+            <span key="approve" className="board-next">
+              {!t.sessions?.[role] && (
+                <>
+                  <span className="board-muted">{ROLE_NAME[role]}</span>
+                  <RolePick t={t} role={role} models={models} act={act} />
+                </>
+              )}
+              <span className="board-split-btn">
+                <button className={ready ? "primary" : "btn"} disabled={!!busy} title={first.description} onClick={first.go}>
+                  {busy === "slices" ? "Making the slices…" : busy === "build" ? "Approving…" : `Approve · ${first.label.charAt(0).toLowerCase()}${first.label.slice(1)}`}
+                </button>
+                <Picker
+                  button={cx(ready ? "primary" : "btn", "board-split-more")}
+                  label=""
+                  title="Approve, built another way"
+                  choices={[first, other].map(({ id, label, description }) => ({ id, label: `Approve · ${label.charAt(0).toLowerCase()}${label.slice(1)}`, description }))}
+                  value={first.id}
+                  onPick={(id) => (id === first.id ? first : other).go()}
+                />
+              </span>
+            </span>
+          ) : (
+            to("build", "Approve plan", ready)
           ),
-          to("build", "Approve plan", ready && !bySlice),
         ].filter(Boolean);
       }
       break;
@@ -3671,6 +5138,14 @@ export function Foot({ t, remote, drives, models, onMove, act, codePending, onSe
       break;
     }
   }
+  if (away && buttons.length > backs.length)
+    buttons = [
+      ...buttons.filter((b) => backs.includes(b)),
+      <button key="go" className="primary" onClick={onGo} title={`What you'd approve is ${LABEL[t.stage]}'s: read it there`}>
+        Go to {LABEL[t.stage]}
+      </button>,
+    ];
+  if (!t.problem && !hint && !buttons.length && !disputing && !deciding) return null;
   return (
     <div className="board-foot">
       {t.problem && <span className="board-error">{t.problem}</span>}

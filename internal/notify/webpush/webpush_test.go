@@ -228,6 +228,11 @@ func TestMessage(t *testing.T) {
 	if m := messageOf(cmd); m.URL != "/alpha/?output=build" || m.Action != "build" {
 		t.Fatalf("%+v", m)
 	}
+	// The board's opens the ticket it is about.
+	board := notify.Notice{ID: "n3", Kind: notify.Ask, Folder: "alpha", Session: "s", Board: true, Ticket: "CAS-7"}
+	if m := messageOf(board); m.URL != "/alpha/?board=CAS-7" || m.Ticket != "CAS-7" || m.Session != "" {
+		t.Fatalf("%+v", m)
+	}
 }
 
 // pushed is a message as a push service took it.

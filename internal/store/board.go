@@ -27,9 +27,6 @@ var Stages = []string{"inbox", "scope", "plan", "build", "review", "merged"}
 // TicketPriorities are the ones a ticket can have, "" being normal.
 var TicketPriorities = []string{"urgent", "high", "", "low"}
 
-// TicketRisks are the risks a ticket can have, "" being normal.
-var TicketRisks = []string{"high", "", "low"}
-
 // Ticket is one piece of work on a repository's board. What its agents write -
 // the full ticket and the plan - are Markdown files in its folder, not fields.
 type Ticket struct {
@@ -43,10 +40,21 @@ type Ticket struct {
 	// Images are the file names of the pictures it was given, in its folder.
 	Images []string `json:"images,omitempty"`
 	// Archived is put out of the board's way, at whatever stage, until restored.
-	Archived bool   `json:"archived,omitempty"`
-	Stage    string `json:"stage"`
-	Started  string `json:"started"`           // the first stage it entered after the inbox
-	Reached  string `json:"reached,omitempty"` // the furthest stage, once it has been sent back
+	Archived bool `json:"archived,omitempty"`
+	// Task is work the reader does by hand, which no stage's agent takes up:
+	// to do in the Inbox, Doing once started, done in Merged. Its document is
+	// the "ticket" one, the reader's and its agents' to write.
+	Task  bool `json:"task,omitempty"`
+	Doing bool `json:"doing,omitempty"`
+	// Due is the day it is due, as YYYY-MM-DD; DueTold, the Due the reader
+	// was last reminded of.
+	Due     string `json:"due,omitempty"`
+	DueTold string `json:"dueTold,omitempty"`
+	// Checklist is a task's steps, ticked off as they are done.
+	Checklist []CheckItem `json:"checklist,omitempty"`
+	Stage     string      `json:"stage"`
+	Started   string      `json:"started"`           // the first stage it entered after the inbox
+	Reached   string      `json:"reached,omitempty"` // the furthest stage, once it has been sent back
 	// Ready is the stage's agent saying its work is there to approve; any move
 	// clears it.
 	Ready bool `json:"ready,omitempty"`
@@ -62,6 +70,9 @@ type Ticket struct {
 	// Sessions holds the agent session of each role: scope, planner, builder,
 	// reviewer.
 	Sessions map[string]string `json:"sessions,omitempty"`
+	// Chats are agents the reader opened on the ticket to talk it over, apart
+	// from its stages.
+	Chats []string `json:"chats,omitempty"`
 	// Model and Effort are by role, "" for the agent's default: picked for a
 	// role still to start, and what a started one runs on.
 	Model    map[string]string `json:"model,omitempty"`
@@ -94,12 +105,8 @@ type Ticket struct {
 	// Slice is a slice ticket's number in its parent's plan, from 1.
 	Sliced bool `json:"sliced,omitempty"`
 	Slice  int  `json:"slice,omitempty"`
-	// Risk is how much review the change gets: "low", "" for normal, or
-	// "high"; RiskWhy is the planner's reason, or the reader's.
-	Risk    string `json:"risk,omitempty"`
-	RiskWhy string `json:"riskWhy,omitempty"`
 	// AutoMerge is the reader's word that it merges once its agent review is
-	// clean and CI passes, whatever its risk; sending it back takes it back.
+	// clean and CI passes; sending it back takes it back.
 	AutoMerge bool `json:"autoMerge,omitempty"`
 	// FixingCI is an approved ticket's builder fixing CI that failed; the
 	// approval stands if the review of the fix finds nothing. CIFixes counts
@@ -159,6 +166,8 @@ type Ticket struct {
 	// left the Inbox. Kept by the board as the stage changes, whoever moves it.
 	StageAt   time.Time `json:"stageAt,omitzero"`
 	StartedAt time.Time `json:"startedAt,omitzero"`
+	// ReadyAt is when it last became Ready: how long it has waited on the reader.
+	ReadyAt time.Time `json:"readyAt,omitzero"`
 }
 
 // Question is what the builder found the plan doesn't settle.
@@ -193,8 +202,11 @@ type Round struct {
 	Findings []Finding `json:"findings"`
 	// Phase is who the round waits on: review, fix, recheck, guide (the
 	// reviewer bringing the reader's guide up to date after a catch-up), done.
+	// A plan's review goes review, judge, recheck, done.
 	Phase string    `json:"phase"`
 	At    time.Time `json:"at"`
+	// Rechecks counts a plan review's rechecks of the planner's answers.
+	Rechecks int `json:"rechecks,omitempty"`
 }
 
 // DocComment is one of the reader's comments on the ticket, the plan or the
@@ -601,14 +613,58 @@ func (b *Board) Update(id string, change func(*Ticket) error) (Ticket, error) {
 		return Ticket{}, err
 	}
 	t.UpdatedAt = time.Now().UTC().Truncate(time.Second)
-	if was := b.doc.Tickets[i]; t.Stage != was.Stage {
+	was := b.doc.Tickets[i]
+	if t.Stage != was.Stage {
 		t.StageAt = t.UpdatedAt
 		if was.Stage == "inbox" && t.StartedAt.IsZero() {
 			t.StartedAt = t.UpdatedAt
 		}
 	}
+	if t.Ready && !was.Ready {
+		t.ReadyAt = t.UpdatedAt
+	}
 	b.doc.Tickets[i] = &t
 	return t.clone(), b.file.save(b.doc)
+}
+
+// StartOver puts a ticket back in the Inbox as it was filed. The reader's own
+// - title, request, labels, priority, images, what it waits for and came
+// from, and their picks for its agents and reviews - stay; everything its
+// agents made goes, its documents with it.
+func (b *Board) StartOver(id string) (Ticket, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err := b.sync(); err != nil {
+		return Ticket{}, err
+	}
+	i := slices.IndexFunc(b.doc.Tickets, func(t *Ticket) bool { return t.ID == id })
+	if i < 0 {
+		return Ticket{}, fmt.Errorf("%w: %s", ErrNoTicket, id)
+	}
+	was := b.doc.Tickets[i].clone()
+	now := time.Now().UTC().Truncate(time.Second)
+	t := Ticket{
+		ID: was.ID, Title: was.Title, Request: was.Request, Labels: was.Labels, Priority: was.Priority, Images: was.Images,
+		After: was.After, From: was.From, Model: was.Model, Effort: was.Effort, Templates: was.Templates,
+		NoPlanReview: was.NoPlanReview, AutoMerge: was.AutoMerge, Task: was.Task, Due: was.Due,
+		Stage: "inbox", Started: "inbox", CreatedAt: was.CreatedAt, UpdatedAt: now, StageAt: now,
+	}
+	if err := b.check(&t); err != nil {
+		return Ticket{}, err
+	}
+	b.doc.Tickets[i] = &t
+	if err := b.file.save(b.doc); err != nil {
+		return Ticket{}, err
+	}
+	entries, _ := os.ReadDir(filepath.Join(b.Dir(), id))
+	for _, e := range entries {
+		if e.Name() != "images" {
+			if err := os.RemoveAll(filepath.Join(b.Dir(), id, e.Name())); err != nil {
+				return t.clone(), err
+			}
+		}
+	}
+	return t.clone(), nil
 }
 
 // Delete removes a ticket and its documents. Its sub-tickets stay, without a
@@ -648,6 +704,16 @@ func (b *Board) find(id string) *Ticket {
 	return nil
 }
 
+type CheckItem struct {
+	Text string `json:"text"`
+	Done bool   `json:"done,omitempty"`
+}
+
+func validDay(s string) bool {
+	_, err := time.Parse(time.DateOnly, s)
+	return err == nil
+}
+
 // check refuses a ticket that can't be saved, and points its waits at the
 // tickets that bring their changes to the trunk.
 func (b *Board) check(t *Ticket) error {
@@ -660,8 +726,19 @@ func (b *Board) check(t *Ticket) error {
 		return TicketError(fmt.Sprintf("stage %q is not one of %s", t.Started, strings.Join(Stages, ", ")))
 	case !slices.Contains(TicketPriorities, t.Priority):
 		return TicketError(fmt.Sprintf("priority %q is not one of urgent, high, low, or none for normal", t.Priority))
-	case !slices.Contains(TicketRisks, t.Risk):
-		return TicketError(fmt.Sprintf("risk %q is not one of high, low, or none for normal", t.Risk))
+	case t.Task && t.Stage != "inbox" && t.Stage != "merged":
+		return TicketError("a task is done by hand: it is to do or doing in the Inbox, or done")
+	case t.Due != "" && !validDay(t.Due):
+		return TicketError(fmt.Sprintf("due %q is not a day as YYYY-MM-DD", t.Due))
+	case len(t.Checklist) > 0 && !t.Task:
+		return TicketError("only a task has a checklist")
+	}
+	t.Checklist = slices.DeleteFunc(t.Checklist, func(c CheckItem) bool { return strings.TrimSpace(c.Text) == "" })
+	for i := range t.Checklist {
+		t.Checklist[i].Text = strings.TrimSpace(t.Checklist[i].Text)
+	}
+	if t.Stage != "inbox" {
+		t.Doing = false
 	}
 	var after []string
 	for _, a := range t.After {
@@ -738,6 +815,8 @@ func (t *Ticket) clone() Ticket {
 	c.Answered = slices.Clone(t.Answered)
 	c.Suggestions = slices.Clone(t.Suggestions)
 	c.Dismissed = slices.Clone(t.Dismissed)
+	c.Chats = slices.Clone(t.Chats)
+	c.Checklist = slices.Clone(t.Checklist)
 	if t.Sessions != nil {
 		c.Sessions = make(map[string]string, len(t.Sessions))
 		for k, v := range t.Sessions {

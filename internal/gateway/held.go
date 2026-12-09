@@ -151,7 +151,9 @@ func newestFirst(set map[string]Exempt) []Exempt {
 	return out
 }
 
-func (g *Gateway) quietPath() string { return filepath.Join(filepath.Dir(g.path), "unasked-sessions.json") }
+func (g *Gateway) quietPath() string {
+	return filepath.Join(filepath.Dir(g.path), "unasked-sessions.json")
+}
 
 // HeldNow are the requests waiting on the user, oldest first.
 func (g *Gateway) HeldNow() []Held {
@@ -239,7 +241,9 @@ func digest(v string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (g *Gateway) allowedPath() string { return filepath.Join(filepath.Dir(g.path), "allowed-secrets.json") }
+func (g *Gateway) allowedPath() string {
+	return filepath.Join(filepath.Dir(g.path), "allowed-secrets.json")
+}
 
 func (g *Gateway) loadAllowedLocked() {
 	if g.held.loaded {

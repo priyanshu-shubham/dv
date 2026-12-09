@@ -1,6 +1,6 @@
 // Mermaid diagrams, drawn in place of their code wherever Markdown is: what
 // agents say (Codex is told to prefer Mermaid for a small diagram), comments,
-// notes and Markdown files. Mermaid is large, so it is fetched the first time
+// tickets and Markdown files. Mermaid is large, so it is fetched the first time
 // a diagram is shown. The HTML they sit in is React's, replaced whenever it
 // changes, so each drawing is kept by its source and put back at once.
 

@@ -127,7 +127,7 @@ func (s *Server) sliceUp(id string) (store.Ticket, error) {
 	for _, sl := range slices {
 		c := store.Ticket{
 			Title: sl.Title, Request: fmt.Sprintf("Slice %d of %d of %s, %q.", sl.N, len(slices), t.ID, t.Title),
-			Parent: t.ID, Slice: sl.N, Labels: t.Labels, Priority: t.Priority, Risk: t.Risk, RiskWhy: t.RiskWhy,
+			Parent: t.ID, Slice: sl.N, Labels: t.Labels, Priority: t.Priority,
 			Stage: "build", Started: "build",
 		}
 		if prev != "" {
@@ -302,7 +302,7 @@ func (s *Server) startSlices(views []ticketView) {
 		if done {
 			t, err := s.board.Update(v.ID, func(x *store.Ticket) error { x.Status = "Bringing the slices together"; return nil })
 			if err == nil {
-				_, err = s.startRole(t, roleBuilder, t.Worktree, integrationPrompt(t, len(v.Children), s.baseRef(false)))
+				_, err = s.startRole(t, roleBuilder, t.Worktree, integrationPrompt(s.prompts(), t, len(v.Children), s.baseRef(false)))
 			}
 			if err != nil {
 				s.board.Update(v.ID, func(x *store.Ticket) error { x.Problem = err.Error(); return nil })

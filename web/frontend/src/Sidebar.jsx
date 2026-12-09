@@ -2,7 +2,7 @@ import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, use
 import { cx, isTyping, listFilter, LRM, statusLabel, statusLetter } from "./util.js";
 import { ancestorsOf, buildTree, dirPaths, ignoredDirs, visibleRows } from "./tree.js";
 import { AttachButton, ThreadList } from "./Threads.jsx";
-import { Notes, openNotes, Pad } from "./Notes.jsx";
+import { SidePanes, usageItem, usePadItem } from "./Panes.jsx";
 import { SessionList } from "./Agent.jsx";
 import { TerminalList } from "./Terminal.jsx";
 import { BoardSideList } from "./Board.jsx";
@@ -10,7 +10,7 @@ import { PathFilterPanel } from "./PathFilter.jsx";
 import { BranchRow, ModeSwitch } from "./Header.jsx";
 import { FileIcon } from "./fileicons.jsx";
 import {
-  IconCheck, IconChevron, IconCollapse, IconComment, IconExpand, IconFile, IconFilter, IconX,
+  IconCheck, IconChevron, IconCollapse, IconComment, IconExpand, IconFile, IconFilter,
 } from "./icons.jsx";
 
 const MIN_WIDTH = 180;
@@ -27,9 +27,26 @@ export default function Sidebar({
   meta, pr, right, mode, files, onOpenIgnored, threads, activePath, viewed, onSelect,
   generatedCount, hideGenerated, onHideGenerated, pathFilter, onPathFilter, filteredOut, hiddenGenerated,
   filtersPaused, onPauseFilters, onReset, oneFile, onOneFile, agent, terminal, board, onWidth, modes, onMode, attached, uncommitted, onFinishWorktree, onLog,
-  guide,
+  guide, panes, onPanes, comments, commentsPath, usage, padFocus,
 }) {
   const code = mode === "code";
+  const openThreads = threads.filter((t) => !t.resolved).length;
+  const padItem = usePadItem(padFocus);
+  const items = [
+    (mode === "diff" || code) && {
+      id: "comments",
+      label: "Comments",
+      summary: openThreads > 0 && <span className="pane-count">{openThreads}</span>,
+      title: `The review's comments, which agents read from ${commentsPath}`,
+      // Until folded or opened by hand: open while there are some to read.
+      startsFolded: openThreads === 0,
+      body: <CommentsList {...comments} threads={threads} />,
+    },
+    usageItem(usage),
+    padItem,
+  ].filter(Boolean);
+  // A pane maximised hides the mode's own list; its foot stays.
+  const paneMax = items.some((it) => it.id === panes[mode]?.max);
   const [filter, setFilter] = useState("");
   const [pathFilterOpen, setPathFilterOpen] = useState(false);
   const pathFilterOn = !!(pathFilter.include.trim() || pathFilter.exclude.trim());
@@ -180,7 +197,7 @@ export default function Sidebar({
   );
 
   return (
-    <aside className="sidebar" ref={rootRef}>
+    <aside className={cx("sidebar", paneMax && "pane-max")} ref={rootRef}>
       <div
         className="side-resize"
         title="Drag to resize, double-click to reset"
@@ -368,33 +385,15 @@ export default function Sidebar({
           </div>
         </>
       )}
+      <SidePanes mode={mode} panes={panes} onPanes={onPanes} items={items} />
     </aside>
   );
 }
 
-// CommentsPanel is every comment in the review, at the page's right in any
-// mode, opened and closed from the header, which counts them; its switch
-// turns it to the repository's notes or the reader's pad. Its width is dragged
-// from its left edge.
-// ask is the Ask tab's view, where the page has one.
-export function CommentsPanel({ tab, onTab, padFocus, notes, threads, commentsPath, onJump, onThreadAction, onAttach, onSend, onDelete, widthVar, onWidth, onClose, ask }) {
-  if (tab === "ask" && !ask) tab = "comments";
-  const open = threads.filter((t) => !t.resolved).length;
-  const toDo = openNotes(notes.notes);
-  const savedTo = tab === "notes" ? notes.path : commentsPath;
+// AskPanel is the Ask conversation at the page's right in any mode, opened and
+// closed from the header. Its width is dragged from its left edge.
+export function AskPanel({ ask, widthVar, onWidth, onClose }) {
   const rootRef = useRef(null);
-  // Ticked comments go to a session, or go, together. Ones since deleted drop out.
-  const [ticked, setTicked] = useState(() => new Set());
-  const picked = threads.filter((t) => ticked.has(t.id));
-  const tick = useCallback((id, on) => {
-    setTicked((was) => {
-      const next = new Set(was);
-      if (on) next.add(id);
-      else next.delete(id);
-      return next;
-    });
-  }, []);
-  const all = threads.length > 0 && picked.length === threads.length;
   const drag = useRef(null);
   const onResizeDown = (e) => {
     e.preventDefault();
@@ -416,9 +415,8 @@ export function CommentsPanel({ tab, onTab, padFocus, notes, threads, commentsPa
     if (d.to) onWidth(d.to);
   };
   return (
-    // Esc from within closes it, but not from a comment or note being written,
-    // where it cancels that.
-    <aside className="comments-panel" ref={rootRef} onKeyDown={(e) => e.key === "Escape" && !isTyping(e.target) && onClose()}>
+    // Esc from within closes it, but not from a box being written in.
+    <aside className="comments-panel ask-panel" ref={rootRef} onKeyDown={(e) => e.key === "Escape" && !isTyping(e.target) && onClose()}>
       <div
         className="side-resize comments-resize"
         title="Drag to resize, double-click to reset"
@@ -431,34 +429,30 @@ export function CommentsPanel({ tab, onTab, padFocus, notes, threads, commentsPa
           onWidth(0);
         }}
       />
-      <div className="sidebar-modes">
-        <div className="seg" role="group" aria-label="Show">
-          <button className={cx(tab === "comments" && "on")} aria-pressed={tab === "comments"} onClick={() => onTab("comments")} title="The comments in this review">
-            Comments
-            {open > 0 && <span className="seg-count">{open}</span>}
-          </button>
-          <button className={cx(tab === "notes" && "on")} aria-pressed={tab === "notes"} onClick={() => onTab("notes")} title="The repository's notes, which all its worktrees share">
-            Notes
-            {toDo > 0 && <span className="seg-count">{toDo}</span>}
-          </button>
-          <button className={cx(tab === "pad" && "on")} aria-pressed={tab === "pad"} onClick={() => onTab("pad")} title="Your scratch pad, the same in every folder and on every device">
-            Pad
-          </button>
-          {ask && (
-            <button className={cx(tab === "ask" && "on")} aria-pressed={tab === "ask"} onClick={() => onTab("ask")} title="Questions about the code you are reading, answered here">
-              Ask
-            </button>
-          )}
-        </div>
-        <button className="ghost" onClick={onClose} title="Close (Esc)">
-          <IconX size={13} />
-        </button>
-      </div>
-      {tab === "ask" && ask}
-      {tab === "notes" && <Notes {...notes} />}
-      {tab === "pad" && <Pad focus={padFocus} />}
+      {ask}
+    </aside>
+  );
+}
+
+// CommentsList is every comment in the review: the Diff's and Files' pane on
+// the desktop, the Comments tab on a phone.
+export function CommentsList({ threads, onJump, onThreadAction, onAttach, onSend, onDelete }) {
+  // Ticked comments go to a session, or go, together. Ones since deleted drop out.
+  const [ticked, setTicked] = useState(() => new Set());
+  const picked = threads.filter((t) => ticked.has(t.id));
+  const tick = useCallback((id, on) => {
+    setTicked((was) => {
+      const next = new Set(was);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+  const all = threads.length > 0 && picked.length === threads.length;
+  return (
+    <div className="comments">
       {/* A lone comment's own tick is its All; the bar comes with what it ticks. */}
-      {tab === "comments" && (threads.length > 1 || picked.length > 0) && onSend && (
+      {(threads.length > 1 || picked.length > 0) && onSend && (
         <div className="comment-picks">
           <label className="pick-all" title={all ? "Take the ticks off" : "Tick them all"}>
             <input type="checkbox" className="tick" checked={all} onChange={() => setTicked(all ? new Set() : new Set(threads.map((t) => t.id)))} />
@@ -480,34 +474,24 @@ export function CommentsPanel({ tab, onTab, padFocus, notes, threads, commentsPa
           )}
         </div>
       )}
-      {tab === "comments" && (
-        <div className="comment-list">
-          {threads.length === 0 ? (
-            <div className="empty">No comments yet. Drag across line numbers, or hover a line and hit +.</div>
-          ) : (
-            <ThreadList
-              threads={threads}
-              compact
-              onAttach={onAttach}
-              ticked={ticked}
-              onTick={onSend ? tick : undefined}
-              onAction={(action) => {
-                if (action.type === "jump") onJump(action.thread);
-                else onThreadAction(action);
-              }}
-            />
-          )}
-        </div>
-      )}
-      {(tab === "comments" || tab === "notes") && (
-        <div className="sidebar-foot">
-          {/* The file agents read them from, by its folder and name; hovered, in full. */}
-          <span className="saved-to" title={savedTo}>
-            Saved in {savedTo?.split("/").slice(-2).join("/")}
-          </span>
-        </div>
-      )}
-    </aside>
+      <div className="comment-list">
+        {threads.length === 0 ? (
+          <div className="empty">No comments yet. Drag across line numbers, or hover a line and hit +.</div>
+        ) : (
+          <ThreadList
+            threads={threads}
+            compact
+            onAttach={onAttach}
+            ticked={ticked}
+            onTick={onSend ? tick : undefined}
+            onAction={(action) => {
+              if (action.type === "jump") onJump(action.thread);
+              else onThreadAction(action);
+            }}
+          />
+        )}
+      </div>
+    </div>
   );
 }
 

@@ -138,13 +138,12 @@ func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	// The notes are fingerprinted apart from the repository: they change on
-	// their own, and a page follows them without reloading the diff.
+	// The review's files are fingerprinted apart from the repository: they
+	// change on their own, and a page follows them without reloading the diff.
 	writeJSON(w, http.StatusOK, map[string]string{
 		"version":  v,
 		"comments": s.store.Version(),
 		"viewed":   s.viewed.Version(),
-		"notes":    s.notes.Version(),
 		"board":    s.board.Version(),
 		"prefs":    s.prefsVersion(),
 	})

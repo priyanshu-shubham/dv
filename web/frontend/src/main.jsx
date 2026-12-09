@@ -15,7 +15,7 @@ if (linked || output || terminal || board) {
   if (boot.page !== "hub" && /^[0-9a-f-]{36}$/.test(linked)) pickSession(slug, linked);
   if (boot.page !== "hub" && output) sessionStorage.setItem(OUTPUT_KEY, output);
   if (boot.page !== "hub" && terminal) sessionStorage.setItem(TERMINAL_KEY, terminal);
-  if (boot.page !== "hub" && board) sessionStorage.setItem(BOARD_KEY, "1");
+  if (boot.page !== "hub" && board) sessionStorage.setItem(BOARD_KEY, params.get("board") || "1");
   history.replaceState(null, "", location.pathname + location.hash);
 }
 

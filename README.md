@@ -155,18 +155,25 @@ arrive. Without a line the comment is on the whole file; without a message
 it reads one from stdin; `-old` is for a line the change removed. See
 `dv comment -h`.
 
-`dv note "title"` adds a note to the repository's notes, the list beside the
-comments (the header's comments button, then **Notes**) for what is to be
-done later. A note has a status (open, doing, done), a priority and labels,
-and every worktree of the repository shares the list. The first line of the
-message is the title and the rest is Markdown under it; `-p high|medium|low`
-sets the priority and `-l a,b` the labels. From the page a note can be sent
-to a session's message box. See `dv note -h`.
+Under the sidebar's list are panes that fold to a line saying what they hold:
+**Comments** in Diff and Files, every comment in the review; **Usage**, the
+plan limit nearest to running out at the rate you're spending, amber when
+you're ahead of pace and red when it would run out before it resets, and
+every limit with its reset time when opened; and **Pad**, a scratch pad of
+your own, saved as you type and the same in every folder and on every
+device. Drag the line over an open pane to size it, and double-click its
+header to give it the sidebar. Alt+P opens the pad from anywhere, the message
+box too, and again goes back to where you were; its header's expand button
+opens it over the page, and on a phone a session's bar has a button for it.
 
-Beside them, **Pad** is a scratch pad of your own: free text, saved as you
-type, and the same in every folder and on every device. The header's pad
-button or Alt+P opens it from anywhere, the message box too, and Alt+P again
-goes back to where you were; on a phone, a session's bar has a button for it.
+The header's **Ask** opens a conversation beside whatever you're looking at,
+which goes with each question: in the Diff and Files, the file, the lines on
+screen, what you selected and the open comments on them; on the Board, the
+open ticket and where its work is; in Agent, the open session and its
+transcript; in Terminal, what the terminal last printed.
+
+`dv ticket show ID` prints a board ticket for any session: its branch and
+worktree, request, ticket and plan.
 
 ## What dv keeps, and where
 
@@ -183,10 +190,6 @@ In the repository, in `.dv/` at its root:
 On first run dv adds `/.dv/` to `.git/info/exclude`, so none of it shows in
 `git status` or gets committed, and your `.gitignore` stays untouched. Outside
 git there is nothing to add it to, so ignore `.dv/` yourself.
-
-The notes are the repository's, not a worktree's, so they live in `.git/dv/`
-(the main checkout's, which its worktrees share) as `notes.json`; outside git,
-in `.dv/`.
 
 In your config folder (`~/.config/dv` on Linux): `prefs.json`, the settings that
 follow you to every repository and device - theme, code colours, sidebar side,

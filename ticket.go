@@ -32,6 +32,7 @@ Any session, for the board of the repository it works in:
             [--after ID] [--not-after ID] [--priority P]
                                      changes a ticket; --request reads its new request from stdin.
                                      Title and request change only while it is in the Inbox
+  show ID                            prints a ticket: its branch and worktree, request, ticket and plan
   quiet [--wait 10m] -- command [args]
                                      runs a benchmark or other timing-sensitive command on an idle
                                      machine: every other dv agent waits at its next tool call, and
@@ -47,11 +48,11 @@ ticket and role dv started the session for.
 
   show [ticket|plan]                 prints the ticket, the plan, open question and review
   write ticket|plan                  saves the document read from stdin
+  checklist                          a task's agent: its checklist, as - [ ] / - [x] lines on stdin
   status "a few words"               what the board shows the agent doing
   title "..."                        renames the ticket (scoper and planner)
   ready ["one line"]                 hands the stage's work on
   nothing "why"                      tells the reader the ticket needs no change, with the evidence
-  risk low|normal|high "why"         the planner sets the change's risk
   split [--after ID] "title"         files a sub-ticket; its ticket comes on stdin
   suggest "title" [--label L]        offers the reader a follow-up; its request comes on stdin.
                                      --label gives its labels in place of the ticket's
@@ -177,17 +178,20 @@ func ticket(args []string, stdin io.Reader) error {
 	}
 	if id == "" || role == "" || root == "" {
 		// Not naming what marks a ticket's agents, which an agent told it might set.
-		if verb != "file" {
-			return errors.New("this session isn't a board ticket's agent: of dv ticket, it can file, list and update tickets")
+		switch {
+		case verb == "file":
+			return fileTicket(root, rest, f, stdin)
+		case verb == "show" && *part == "" && len(rest) == 1:
+			return showTicket(root, strings.ToUpper(rest[0]))
 		}
-		return fileTicket(root, rest, f, stdin)
+		return errors.New("this session isn't a board ticket's agent: of dv ticket, it can file, list, update and show ID")
 	}
 	rep := map[string]any{"role": role, "verb": verb, "args": rest}
 	if *part != "" {
 		rep["by"], id = id, *part
 	}
 	switch verb {
-	case "write", "split", "file", "suggest", "mockup", "pr", "guide":
+	case "write", "split", "file", "suggest", "mockup", "pr", "guide", "checklist":
 		body, err := io.ReadAll(stdin)
 		if err != nil {
 			return err
@@ -232,6 +236,49 @@ func fileTicket(root string, args []string, f ticketFlags, stdin io.Reader) erro
 		return err
 	}
 	fmt.Printf("Filed %s in the Inbox, where it waits until the reader moves it on.\n", out.ID)
+	return nil
+}
+
+// showTicket prints a ticket for any session to read: where its work is, then
+// its ticket and plan as written so far.
+func showTicket(root, id string) error {
+	srv, err := boardServer(root)
+	if err != nil {
+		return err
+	}
+	var out struct {
+		Ticket struct {
+			boardTicket
+			Branch, Worktree string
+		}
+		Docs    map[string]string
+		Changes string
+	}
+	if err := call(srv, http.MethodGet, "/api/board/"+id, nil, &out, time.Minute); err != nil {
+		return err
+	}
+	t := out.Ticket
+	fmt.Printf("%s %s\nstage: %s\n", t.ID, t.Title, t.Stage)
+	if len(t.Labels) > 0 {
+		fmt.Printf("labels: %s\n", strings.Join(t.Labels, ", "))
+	}
+	if t.Branch != "" {
+		fmt.Printf("branch: %s\n", t.Branch)
+	}
+	if out.Changes != "" {
+		fmt.Printf("changes: git diff %s\n", out.Changes)
+	}
+	if t.Worktree != "" {
+		fmt.Printf("worktree: %s (its uncommitted work is only there)\n", t.Worktree)
+	}
+	doc := func(name, text string) {
+		if text = strings.TrimSpace(text); text != "" {
+			fmt.Printf("\n## %s\n\n%s\n", name, text)
+		}
+	}
+	doc("Request", t.Request)
+	doc("Ticket", out.Docs["ticket"])
+	doc("Plan", out.Docs["plan"])
 	return nil
 }
 

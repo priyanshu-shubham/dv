@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -30,11 +31,13 @@ const (
 	rolePlanReviewer = "plan-reviewer"
 	roleBuilder      = "builder"
 	roleReviewer     = "reviewer"
+	// roleChat is an agent the reader opened on the ticket; it only reads it.
+	roleChat = "chat"
 )
 
 var roleTitle = map[string]string{roleScope: "Scope", rolePlanner: "Plan", rolePlanReviewer: "Plan review", roleBuilder: "Build", roleReviewer: "Review"}
 
-var roleName = map[string]string{roleScope: "scoper", rolePlanner: "planner", rolePlanReviewer: "plan reviewer", roleBuilder: "builder", roleReviewer: "reviewer"}
+var roleName = map[string]string{roleScope: "scoper", rolePlanner: "planner", rolePlanReviewer: "plan reviewer", roleBuilder: "builder", roleReviewer: "reviewer", roleChat: "agent"}
 
 // drivesBoard says whether this dv runs the board's agents. Only the main
 // checkout's does, so two dvs never drive one ticket.
@@ -47,16 +50,22 @@ func (s *Server) boardEnv(session string) []string {
 	if s.board == nil {
 		return nil
 	}
+	env := func(t store.Ticket, role string) []string {
+		env := []string{"DV_ROOT=" + s.repo.Root, "DV_TICKET=" + t.ID, "DV_ROLE=" + role}
+		// `dv ticket` is this dv's, whatever other dv the PATH has.
+		if exe, err := os.Executable(); err == nil {
+			env = append(env, "PATH="+filepath.Dir(exe)+string(os.PathListSeparator)+os.Getenv("PATH"))
+		}
+		return env
+	}
 	for _, t := range s.board.List() {
 		for role, id := range t.Sessions {
 			if id == session {
-				env := []string{"DV_ROOT=" + s.repo.Root, "DV_TICKET=" + t.ID, "DV_ROLE=" + role}
-				// `dv ticket` is this dv's, whatever other dv the PATH has.
-				if exe, err := os.Executable(); err == nil {
-					env = append(env, "PATH="+filepath.Dir(exe)+string(os.PathListSeparator)+os.Getenv("PATH"))
-				}
-				return env
+				return env(t, role)
 			}
+		}
+		if slices.Contains(t.Chats, session) {
+			return env(t, roleChat)
 		}
 	}
 	return nil
@@ -81,6 +90,9 @@ func (s *Server) boardSessions() map[string]boardSession {
 	for _, t := range s.board.List() {
 		for role, id := range t.Sessions {
 			out[id] = boardSession{Ticket: t.ID, Title: t.Title, Role: role}
+		}
+		for _, id := range t.Chats {
+			out[id] = boardSession{Ticket: t.ID, Title: t.Title, Role: roleChat}
 		}
 		for i := range t.Rounds {
 			for _, v := range reviews(&t.Rounds[i]) {
@@ -141,7 +153,7 @@ func ownerOf(t store.Ticket) string {
 	case "scope":
 		return roleScope
 	case "plan":
-		if t.PlanReview != nil && t.PlanReview.Phase == "review" {
+		if t.PlanReview != nil && (t.PlanReview.Phase == "review" || t.PlanReview.Phase == "recheck") {
 			return rolePlanReviewer
 		}
 		return rolePlanner
@@ -193,6 +205,8 @@ type ticketView struct {
 // roleStage is the stage whose view shows the role's agent.
 func roleStage(t store.Ticket, role string) string {
 	switch role {
+	case roleChat:
+		return t.Stage
 	case roleScope:
 		return "scope"
 	case rolePlanner, rolePlanReviewer:
@@ -584,17 +598,19 @@ func (s *Server) handleAddTicket(w http.ResponseWriter, r *http.Request) {
 		Priority string   `json:"priority"`
 		Stage    string   `json:"stage"`
 		After    []string `json:"after"`
+		Task     bool     `json:"task"`
+		Due      string   `json:"due"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	t, err := s.board.Add(store.Ticket{Title: req.Title, Request: req.Request, Labels: req.Labels, Priority: req.Priority, After: req.After})
+	t, err := s.board.Add(store.Ticket{Title: req.Title, Request: req.Request, Labels: req.Labels, Priority: req.Priority, After: req.After, Task: req.Task, Due: req.Due})
 	if err != nil {
 		writeErr(w, ticketStatus(err), err)
 		return
 	}
-	if req.Stage != "" && req.Stage != "inbox" {
+	if req.Stage != "" && req.Stage != "inbox" && !req.Task {
 		if t, err = s.moveTicket(t.ID, req.Stage, ""); err != nil {
 			writeErr(w, ticketStatus(err), err)
 			return
@@ -609,14 +625,18 @@ func (s *Server) handlePatchTicket(w http.ResponseWriter, r *http.Request) {
 		Request  *string   `json:"request"`
 		Labels   *[]string `json:"labels"`
 		Priority *string   `json:"priority"`
-		// Risk is the reader's, which sets aside the planner's reason.
-		Risk *string `json:"risk"`
 		// After is the tickets it waits for, whole.
 		After        *[]string `json:"after"`
 		Archived     *bool     `json:"archived"`
 		NoPlanReview *bool     `json:"noPlanReview"`
 		Templates    *[]string `json:"templates"`
 		AutoMerge    *bool     `json:"autoMerge"`
+		Due          *string   `json:"due"`
+		Doing        *bool     `json:"doing"`
+		// Doc is a task's document as the reader wrote it.
+		Doc *string `json:"doc"`
+		// Checklist is a task's, whole.
+		Checklist *[]store.CheckItem `json:"checklist"`
 		// Pick is a role's model or effort for when it next starts, remembered
 		// for the role on the tickets to come.
 		Pick *struct {
@@ -648,9 +668,6 @@ func (s *Server) handlePatchTicket(w http.ResponseWriter, r *http.Request) {
 		if p.Priority != nil {
 			t.Priority = *p.Priority
 		}
-		if p.Risk != nil && *p.Risk != t.Risk {
-			t.Risk, t.RiskWhy = *p.Risk, "set by you"
-		}
 		if p.After != nil {
 			t.After = slices.Compact(slices.Sorted(slices.Values(*p.After)))
 		}
@@ -659,6 +676,20 @@ func (s *Server) handlePatchTicket(w http.ResponseWriter, r *http.Request) {
 		}
 		if p.NoPlanReview != nil {
 			t.NoPlanReview = *p.NoPlanReview
+		}
+		if p.Due != nil {
+			t.Due = *p.Due
+		}
+		if p.Checklist != nil {
+			t.Checklist = *p.Checklist
+		}
+		if p.Doing != nil || p.Doc != nil {
+			if !t.Task {
+				return store.TicketError("only a task is started by hand, or has a document the reader writes")
+			}
+			if p.Doing != nil {
+				t.Doing = *p.Doing
+			}
 		}
 		if p.AutoMerge != nil {
 			// A slice merges into its parent's branch, which is the parent's to merge.
@@ -681,6 +712,9 @@ func (s *Server) handlePatchTicket(w http.ResponseWriter, r *http.Request) {
 		}
 		return nil
 	})
+	if err == nil && p.Doc != nil {
+		err = s.board.SaveDoc(t.ID, "ticket", strings.TrimSpace(*p.Doc)+"\n")
+	}
 	if err != nil {
 		writeErr(w, ticketStatus(err), err)
 		return
@@ -691,6 +725,9 @@ func (s *Server) handlePatchTicket(w http.ResponseWriter, r *http.Request) {
 	// Archived, its agents stop; its worktree stays, for a restore to go on.
 	if t.Archived {
 		for _, id := range t.Sessions {
+			s.agent.SetOpen(id, false)
+		}
+		for _, id := range t.Chats {
 			s.agent.SetOpen(id, false)
 		}
 	}
@@ -704,7 +741,7 @@ func (s *Server) handleDeleteTicket(w http.ResponseWriter, r *http.Request) {
 		err = s.repo.RemoveWorktree(t.Worktree, t.Branch)
 	}
 	if err == nil {
-		for _, sid := range t.Sessions {
+		for _, sid := range append(slices.Collect(maps.Values(t.Sessions)), t.Chats...) {
 			s.agent.SetOpen(sid, false)
 		}
 		for _, c := range s.board.List() {
@@ -721,6 +758,191 @@ func (s *Server) handleDeleteTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// handleOpenChat opens an agent on the ticket for the reader to talk it over
+// with: in its worktree, where it has one, to read the code as its agents
+// left it.
+func (s *Server) handleOpenChat(w http.ResponseWriter, r *http.Request) {
+	if !s.drivesBoard() {
+		writeErr(w, http.StatusConflict, errNotDriver)
+		return
+	}
+	t, err := s.board.Get(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, ticketStatus(err), err)
+		return
+	}
+	id, err := "", errors.New("no worktree")
+	if _, statErr := os.Stat(t.Worktree); t.Worktree != "" && statErr == nil {
+		id, err = s.agent.CreateIn(t.Worktree)
+	}
+	if err != nil {
+		id, err = s.agent.Create()
+	}
+	if err == nil {
+		_, err = s.board.Update(t.ID, func(x *store.Ticket) error { x.Chats = append(x.Chats, id); return nil })
+	}
+	if err != nil {
+		writeErr(w, ticketStatus(err), err)
+		return
+	}
+	s.agent.Rename(id, fmt.Sprintf("%s Agent · %s", t.ID, t.Title))
+	writeJSON(w, http.StatusOK, map[string]string{"id": id})
+}
+
+// handleRemoveChat takes an agent the reader opened off the ticket, stopping
+// it and removing its session as the session list's remove does.
+func (s *Server) handleRemoveChat(w http.ResponseWriter, r *http.Request) {
+	if !s.drivesBoard() {
+		writeErr(w, http.StatusConflict, errNotDriver)
+		return
+	}
+	sid := r.PathValue("sid")
+	_, err := s.board.Update(r.PathValue("id"), func(x *store.Ticket) error {
+		if !slices.Contains(x.Chats, sid) {
+			return store.TicketError("no such agent on the ticket")
+		}
+		x.Chats = slices.DeleteFunc(x.Chats, func(c string) bool { return c == sid })
+		return nil
+	})
+	if err == nil {
+		err = s.agent.Remove(sid)
+	}
+	if err != nil {
+		writeErr(w, ticketStatus(err), err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// chatNote tells an agent the reader opened on a ticket which one it is, as
+// it starts; "" for any other session.
+func (s *Server) chatNote(session string) string {
+	if s.board == nil {
+		return ""
+	}
+	for _, t := range s.board.List() {
+		if !slices.Contains(t.Chats, session) {
+			continue
+		}
+		if t.Task {
+			note := fmt.Sprintf("The user opened you on %s of dv's board, %q: a task they do by hand, not a change to the code, such as applying for a grant. Help with it as they ask: research, and drafting what they need to write, from what this repository says of the project. `dv ticket show` prints the task: what they asked, its due day, its checklist and its document. The document is Markdown you both keep; `dv ticket write ticket` replaces it with what comes on stdin. The checklist is the task's steps; `dv ticket checklist` replaces it with the lines on stdin, as - [ ] to do or - [x] done. Read both first, and keep what the user wrote and ticked unless they ask otherwise.", t.ID, t.Title)
+			if t.Due != "" {
+				note += " It is due on " + t.Due + "."
+			}
+			return note
+		}
+		note := fmt.Sprintf("The user opened you on ticket %s of dv's board, %q, to talk it over with you. `dv ticket show` prints it as it stands: its stage, the user's request, the ticket and plan its agents wrote, its open questions and its review. Its scoper, planner, builder and reviewers are other sessions, and the board moves it on from stage to stage, not you.", t.ID, t.Title)
+		if t.Branch != "" {
+			note += fmt.Sprintf(" You may be in its worktree, on branch %s, where its builder works too: change files there only when the user asks you to.", t.Branch)
+		}
+		return note
+	}
+	return ""
+}
+
+func (s *Server) handleStartOver(w http.ResponseWriter, r *http.Request) {
+	t, err := s.startOver(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, ticketStatus(err), err)
+		return
+	}
+	writeJSON(w, http.StatusOK, t)
+}
+
+// startOver takes a ticket back to the Inbox as it was filed, with nothing
+// of its agents' work left: its sessions stopped, its worktree and branch
+// removed, and its parts and slices deleted the same way, theirs first. What
+// waited for one of its parts, or was filed from one, now does so of it, as
+// it will do that work again. A pull request it opened is left to the reader
+// to close, as dv doesn't close pull requests.
+func (s *Server) startOver(id string) (store.Ticket, error) {
+	if !s.drivesBoard() {
+		return store.Ticket{}, errNotDriver
+	}
+	s.boardMu.Lock()
+	defer s.boardMu.Unlock()
+	t, err := s.board.Get(id)
+	switch {
+	case err != nil:
+		return t, err
+	case t.Parent != "":
+		return t, store.TicketError(fmt.Sprintf("%s is part of %s, whose scoper wrote it: start %s over instead", t.ID, t.Parent, t.Parent))
+	case t.Stage == "merged":
+		return t, store.TicketError("it's merged; file what's still to do as a new ticket")
+	case t.Merging:
+		return t, store.TicketError("it's approved and merging; send it back from your review first")
+	}
+	tickets := s.board.List()
+	gone := map[string]bool{}
+	var parts []store.Ticket // deepest last, so deleted first
+	for todo := []string{id}; len(todo) > 0; {
+		p := todo[0]
+		todo = todo[1:]
+		for _, c := range tickets {
+			if c.Parent == p && !gone[c.ID] {
+				gone[c.ID] = true
+				parts = append(parts, c)
+				todo = append(todo, c.ID)
+			}
+		}
+	}
+	// What can fail goes first, so a failure leaves the board whole and a retry
+	// finds the worktrees already gone.
+	for _, x := range append(parts, t) {
+		for _, sid := range append(slices.Collect(maps.Values(x.Sessions)), x.Chats...) {
+			s.agent.SetOpen(sid, false)
+		}
+		for _, r := range x.Rounds {
+			for _, v := range reviews(&r) {
+				s.agent.SetOpen(v.Session, false)
+			}
+		}
+		for _, r := range x.EarlierPlanReviews {
+			s.agent.SetOpen(r.Session, false)
+		}
+		if x.Worktree != "" {
+			if err := s.repo.RemoveWorktree(x.Worktree, x.Branch); err != nil {
+				return t, err
+			}
+		}
+	}
+	// Deleting a part takes it out of what others wait for, so they are moved on to it first.
+	for _, x := range tickets {
+		if gone[x.ID] || x.ID == id || (!slices.ContainsFunc(x.After, func(a string) bool { return gone[a] }) && !gone[x.From]) {
+			continue
+		}
+		if _, err := s.board.Update(x.ID, func(x *store.Ticket) error {
+			// One the ticket itself waits for can't wait for it in turn.
+			on := id
+			if slices.Contains(t.After, x.ID) {
+				on = ""
+			}
+			for i, a := range x.After {
+				if gone[a] {
+					x.After[i] = on
+				}
+			}
+			x.After = slices.DeleteFunc(slices.Compact(slices.Sorted(slices.Values(x.After))), func(a string) bool { return a == "" })
+			if gone[x.From] {
+				x.From = id
+			}
+			return nil
+		}); err != nil {
+			return t, err
+		}
+	}
+	for i := len(parts) - 1; i >= 0; i-- {
+		if err := s.board.Delete(parts[i].ID); err != nil {
+			return t, err
+		}
+	}
+	// Comments not yet sent were on documents that are gone.
+	for _, doc := range []string{"ticket", "plan", "pr"} {
+		s.prefs.Set("board:comments:"+id+":"+doc, json.RawMessage("null"), nil)
+	}
+	return s.board.StartOver(id)
 }
 
 func (s *Server) handleMoveTicket(w http.ResponseWriter, r *http.Request) {
@@ -1140,6 +1362,16 @@ func (s *Server) moveTicket(id, stage, note string) (store.Ticket, error) {
 	if t.Archived {
 		return t, store.TicketError("restore it from the archive first")
 	}
+	// A task has no agents to start: it is done, or to do again.
+	if t.Task {
+		if stage != "inbox" && stage != "merged" {
+			return t, store.TicketError("a task is done by hand: mark it done, or to do again")
+		}
+		return s.board.Update(id, func(x *store.Ticket) error {
+			x.Stage, x.Doing = stage, false
+			return nil
+		})
+	}
 	if p, err := s.board.Get(t.Parent); err == nil && proposed(t, &p) {
 		return t, store.TicketError(fmt.Sprintf("%s is a proposed part of %s: it starts once %s's split is approved", t.ID, p.ID, p.ID))
 	}
@@ -1276,7 +1508,7 @@ func (s *Server) enter(t store.Ticket, from, note string) (store.Ticket, error) 
 			err = s.tell(t, roleScope, told("The reader sent the ticket back to you. Change it as they ask, save it, and run `dv ticket ready` again."+news))
 		} else {
 			doc, _ := s.board.Doc(t.ID, "ticket")
-			t, err = s.startRole(t, roleScope, t.Worktree, told(scopePrompt(t, s.baseRef(false), doc)+s.originNote(t)+news))
+			t, err = s.startRole(t, roleScope, t.Worktree, told(scopePrompt(s.prompts(), t, s.baseRef(false), doc)+s.originNote(t)+news))
 		}
 	case "plan":
 		if back && t.Sessions[rolePlanner] != "" {
@@ -1290,7 +1522,7 @@ func (s *Server) enter(t store.Ticket, from, note string) (store.Ticket, error) 
 	case "build":
 		switch {
 		case t.Sessions[roleBuilder] == "":
-			t, err = s.startRole(t, roleBuilder, t.Worktree, told(buildPrompt(t, s.baseOf(t))+s.originNote(t)+news))
+			t, err = s.startRole(t, roleBuilder, t.Worktree, told(buildPrompt(s.prompts(), t, s.baseOf(t))+s.originNote(t)+news))
 		case back:
 			err = s.tell(t, roleBuilder, told("The reader sent the work back to you. Make the changes they ask for, commit, answer what they asked, and run `dv ticket ready` again. A reviewer checks any new commits first; with none, the ticket goes straight back to the reader."))
 		default:
@@ -1352,7 +1584,7 @@ func (s *Server) planPromptFor(t store.Ticket) string {
 		parent, _ = s.board.Doc(t.Parent, "ticket")
 	}
 	_, scoped := s.scoperOf(t)
-	return planPrompt(t, s.baseRef(false), parent, ticket, plan, scoped)
+	return planPrompt(s.prompts(), t, s.baseRef(false), parent, ticket, plan, scoped)
 }
 
 // startRole starts a fresh session for the ticket's role, working in cwd, and
@@ -1724,7 +1956,7 @@ func (s *Server) reviewedTo(t store.Ticket) string {
 // narrow, each sees more in its own concern than one reviewer going over all
 // of them. The other kinds are small enough for one.
 func (s *Server) startRound(t store.Ticket, news string, seed store.Round) (store.Ticket, error) {
-	kinds := append(s.reviewKinds(), riskReview)
+	kinds := s.reviewKinds()
 	kindOf := func(key string) (reviewKind, bool) {
 		i := slices.IndexFunc(kinds, func(k reviewKind) bool { return k.Key == key })
 		if i < 0 {
@@ -1740,9 +1972,6 @@ func (s *Server) startRound(t store.Ticket, news string, seed store.Round) (stor
 				focuses = append(focuses, k.Key)
 			}
 		}
-	}
-	if t.Risk == "high" && !slices.Contains(focuses, riskFocus) {
-		focuses = append(slices.Clone(focuses), riskFocus)
 	}
 	kind, templates := seed.Kind, focuses
 	if kind != "" {
@@ -1789,9 +2018,9 @@ func (s *Server) startRound(t store.Ticket, news string, seed store.Round) (stor
 		var prompt string
 		switch kind {
 		case "main":
-			prompt = catchUpPrompt(t, s.baseRef(false))
+			prompt = catchUpPrompt(s.prompts(), t, s.baseRef(false))
 		case "new":
-			prompt = newWorkPrompt(t, s.baseRef(false), seed.Since) + news
+			prompt = newWorkPrompt(s.prompts(), t, s.baseRef(false), seed.Since) + news
 		default:
 			var others []string
 			for _, o := range focuses {
@@ -1801,7 +2030,7 @@ func (s *Server) startRound(t store.Ticket, news string, seed store.Round) (stor
 				}
 			}
 			k, _ := kindOf(f)
-			prompt = reviewPrompt(t, s.baseOf(t), k, others, i == 0) + news
+			prompt = reviewPrompt(s.prompts(), t, s.baseOf(t), k, others, i == 0) + news
 		}
 		var on *fixedModel
 		if m, ok := fixed[f]; ok {
@@ -1914,6 +2143,34 @@ func (s *Server) report(id string, rep agentReport) (string, error) {
 	if !s.drivesBoard() {
 		return "", errNotDriver
 	}
+	// An agent the reader opened writes a task's document and checklist, and nothing else.
+	if rep.Role == roleChat {
+		t, err := s.board.Get(id)
+		switch {
+		case err != nil:
+			return "", err
+		case t.Task && rep.Verb == "checklist":
+			items := parseChecklist(rep.Body)
+			if len(items) == 0 {
+				return "", store.TicketError("no items came on stdin: one per line, as - [ ] to do or - [x] done")
+			}
+			_, err := s.board.Update(id, func(x *store.Ticket) error { x.Checklist = items; return nil })
+			done := 0
+			for _, c := range items {
+				if c.Done {
+					done++
+				}
+			}
+			return fmt.Sprintf("Saved the checklist: %d of %d done.", done, len(items)), err
+		case !t.Task || rep.Verb != "write":
+			return "", store.TicketError("you are here to talk the ticket over with the reader; its stages are its other agents' to move")
+		case strings.TrimSpace(strings.Join(rep.Args, " ")) != "ticket":
+			return "", store.TicketError(`a task's document is written with: dv ticket write ticket`)
+		case strings.TrimSpace(rep.Body) == "":
+			return "", store.TicketError("nothing came on stdin to write")
+		}
+		return "Saved the task's document; the reader sees it on the task's page.", s.board.SaveDoc(id, "ticket", rep.Body)
+	}
 	s.boardMu.Lock()
 	defer s.boardMu.Unlock()
 	t, err := s.board.Get(id)
@@ -1956,24 +2213,6 @@ func (s *Server) report(id string, rep agentReport) (string, error) {
 			return "", store.TicketError("the guide is written when the reader asks for it, by the reviewer of a settled round")
 		}
 		return s.saveGuide(t, rep.Body)
-	case "risk":
-		if rep.Role != rolePlanner || t.Stage != "plan" {
-			return "", wrong
-		}
-		var lv, why string
-		ok := len(rep.Args) > 0
-		if ok {
-			lv, ok = map[string]string{"low": "low", "normal": "", "high": "high"}[strings.ToLower(rep.Args[0])]
-			why = strings.TrimSpace(strings.Join(rep.Args[1:], " "))
-		}
-		if !ok || why == "" {
-			return "", store.TicketError(`usage: dv ticket risk low|normal|high "why"`)
-		}
-		if t.RiskWhy == "set by you" && lv != t.Risk {
-			return "", store.TicketError(fmt.Sprintf("the reader set the risk to %s; say in the plan why it should differ, and they'll change it", cmp.Or(t.Risk, "normal")))
-		}
-		_, err := s.board.Update(id, func(x *store.Ticket) error { x.Risk, x.RiskWhy = lv, why; return nil })
-		return "Risk set to " + cmp.Or(lv, "normal") + ".", err
 	case "nothing":
 		if map[string]string{roleScope: "scope", rolePlanner: "plan", roleBuilder: "build"}[rep.Role] != t.Stage {
 			return "", wrong
@@ -2313,7 +2552,6 @@ func (s *Server) settle(t store.Ticket, guide bool) (string, error) {
 	// Otherwise it is theirs again.
 	resumed, onItsOwn := false, false
 	head := s.headOf(t)
-	autoLow := s.autoMergeLow()
 	t, err := s.board.Update(t.ID, func(x *store.Ticket) error {
 		round := &x.Rounds[len(x.Rounds)-1]
 		round.Phase, round.Head = "done", head
@@ -2330,16 +2568,11 @@ func (s *Server) settle(t store.Ticket, guide bool) (string, error) {
 		case x.FixingCI:
 			resumed = len(round.Findings) == 0
 			x.Merging, x.FixingCI = resumed, false
-		// Set by the reader to, or low risk where they allow it before they
-		// ever sent it back.
-		case (x.AutoMerge || x.Risk == "low" && autoLow && x.ReviewedAt == "") && round.Kind != "main" && x.Slice == 0:
+		case x.AutoMerge && round.Kind != "main" && x.Slice == 0:
 			resumed, onItsOwn = true, true
 			x.Merging, x.CIFixes = true, 0
 			x.ApprovedAt = cmp.Or(x.ApprovedAt, time.Now())
-			x.Status = "Low risk: merges on its own once CI passes"
-			if x.AutoMerge {
-				x.Status = "Merges on its own once CI passes, as you set it to"
-			}
+			x.Status = "Merges on its own once CI passes, as you set it to"
 		}
 		return nil
 	})
@@ -2359,24 +2592,12 @@ func (s *Server) settle(t store.Ticket, guide bool) (string, error) {
 		done = "Saved"
 	}
 	switch {
-	case onItsOwn && t.AutoMerge:
-		return done + "; the reader set it to merge on its own, so it merges once CI passes.", nil
 	case onItsOwn:
-		return done + "; it is low risk, so it merges once CI passes.", nil
+		return done + "; the reader set it to merge on its own, so it merges once CI passes.", nil
 	case resumed:
 		return done + "; the branch merges once CI passes, as the reader approved it.", nil
 	}
 	return done + "; the reader has the branch to review.", nil
-}
-
-// autoMergeLowPref is the repository's choice to merge low-risk tickets
-// without the reader, once their agent review is clean and CI passes.
-const autoMergeLowPref = "board:autoMergeLow"
-
-func (s *Server) autoMergeLow() bool {
-	var on bool
-	json.Unmarshal(s.prefs.All()[autoMergeLowPref], &on)
-	return on
 }
 
 func sourceLine(q store.Question) string {
@@ -2395,20 +2616,14 @@ func (s *Server) ready(t store.Ticket, role, summary string) (string, error) {
 	switch {
 	case role == rolePlanner && t.Stage == "plan" && t.PlanReview == nil && !t.NoPlanReview:
 		return s.startPlanReview(t, summary)
-	case role == rolePlanner && t.Stage == "plan" && t.PlanReview != nil && t.PlanReview.Phase == "review":
-		return "", store.TicketError("the plan's reviewer hasn't finished; its findings will come to you")
+	case role == rolePlanner && t.Stage == "plan" && t.PlanReview != nil && (t.PlanReview.Phase == "review" || t.PlanReview.Phase == "recheck"):
+		return "", store.TicketError("the plan's reviewer hasn't finished; its word will come to you")
 	case role == rolePlanner && t.Stage == "plan" && t.PlanReview != nil && t.PlanReview.Phase == "judge":
-		if missing := unanswered(t.PlanReview.Findings, func(f store.Finding) string { return f.Verdict }); missing != "" {
-			return "", store.TicketError(missing + " has no verdict yet")
-		}
-		_, err := s.board.Update(t.ID, func(x *store.Ticket) error {
-			x.PlanReview.Phase = "done"
-			x.Ready, x.Status = true, summary
-			return nil
-		})
-		return "The reader has the plan to approve, with the review and your verdicts on it.", err
+		return s.planRecheck(t)
 	case role == rolePlanReviewer && t.Stage == "plan" && t.PlanReview != nil && t.PlanReview.Phase == "review":
 		return s.planReviewReady(t)
+	case role == rolePlanReviewer && t.Stage == "plan" && t.PlanReview != nil && t.PlanReview.Phase == "recheck":
+		return s.planRecheckReady(t)
 	case role == roleScope && t.Stage == "scope", role == rolePlanner && t.Stage == "plan":
 		_, err := s.board.Update(t.ID, func(x *store.Ticket) error {
 			x.Ready, x.Status = true, summary
@@ -2574,7 +2789,7 @@ func (s *Server) startPlanReview(t store.Ticket, summary string) (string, error)
 	if t.Parent != "" {
 		parent, _ = s.board.Doc(t.Parent, "ticket")
 	}
-	if t, err = s.startRole(t, rolePlanReviewer, t.Worktree, planReviewPrompt(t, s.baseRef(false), parent, ticket, plan)); err != nil {
+	if t, err = s.startRole(t, rolePlanReviewer, t.Worktree, planReviewPrompt(s.prompts(), t, s.baseRef(false), parent, ticket, plan)); err != nil {
 		return "", err
 	}
 	_, err = s.board.Update(t.ID, func(x *store.Ticket) error {
@@ -2741,6 +2956,69 @@ func (s *Server) planReviewReady(t store.Ticket) (string, error) {
 	})
 	if err != nil {
 		return "", err
+	}
+	return "Sent to the planner.", s.tell(t, rolePlanner, planJudgePrompt(*t.PlanReview))
+}
+
+// planRecheck sends the planner's verdicts back to the plan's reviewer, whose
+// own session still holds the plan it read.
+func (s *Server) planRecheck(t store.Ticket) (string, error) {
+	if missing := unanswered(t.PlanReview.Findings, func(f store.Finding) string { return f.Verdict }); missing != "" {
+		return "", store.TicketError(missing + " has no verdict yet")
+	}
+	t, err := s.board.Update(t.ID, func(x *store.Ticket) error {
+		r := x.PlanReview
+		for j, f := range r.Findings {
+			if f.Recheck == "fails" {
+				r.Findings[j].Recheck = ""
+			}
+		}
+		r.Rechecks++
+		r.Phase = "recheck"
+		x.Status = "The plan's reviewer is checking the answers"
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return "The plan's reviewer is checking your answers; its word comes back to you.", s.tell(t, rolePlanReviewer, planRecheckPrompt(*t.PlanReview))
+}
+
+func (s *Server) planRecheckReady(t store.Ticket) (string, error) {
+	answered := slices.DeleteFunc(slices.Clone(t.PlanReview.Findings), func(f store.Finding) bool { return f.Verdict == "" })
+	if missing := unanswered(answered, func(f store.Finding) string { return f.Recheck }); missing != "" {
+		return "", store.TicketError(missing + " has no recheck yet")
+	}
+	judge := false
+	t, err := s.board.Update(t.ID, func(x *store.Ticket) error {
+		r := x.PlanReview
+		var open []string
+		for _, f := range r.Findings {
+			if f.Recheck == "fails" || f.Verdict == "" {
+				open = append(open, f.ID)
+			}
+		}
+		switch {
+		case len(open) == 0:
+			r.Phase = "done"
+			x.Ready, x.Status = true, "The plan's reviewer accepts the answers"
+		// The last recheck takes no new findings, so what is open failed twice.
+		case r.Rechecks >= maxFails:
+			r.Phase = "done"
+			x.Ready, x.Status = true, fmt.Sprintf("The planner and its reviewer still disagree on %s: yours to decide", strings.Join(open, ", "))
+		default:
+			for j, f := range r.Findings {
+				if f.Recheck == "fails" {
+					r.Findings[j].Verdict, r.Findings[j].Reason = "", ""
+				}
+			}
+			r.Phase, judge = "judge", true
+			x.Status = "The planner is weighing the recheck"
+		}
+		return nil
+	})
+	if err != nil || !judge {
+		return "Done; the reader has the plan.", err
 	}
 	return "Sent to the planner.", s.tell(t, rolePlanner, planJudgePrompt(*t.PlanReview))
 }
@@ -2931,8 +3209,13 @@ func (s *Server) reviewReport(t store.Ticket, role, verb string, args []string) 
 	if plan {
 		r = t.PlanReview
 		of = func(x *store.Ticket) *store.Round { return x.PlanReview }
-		want = map[string][2]string{"finding": {rolePlanReviewer, "review"}, "verdict": {rolePlanner, "judge"}}[verb]
-		words = map[string][]string{"verdict": {"taken", "rejected"}}[verb]
+		want = map[string][2]string{"finding": {rolePlanReviewer, "review"}, "verdict": {rolePlanner, "judge"}, "recheck": {rolePlanReviewer, "recheck"}}[verb]
+		words = map[string][]string{"verdict": {"taken", "rejected"}, "recheck": {"holds", "fails"}}[verb]
+		// A recheck may find what the revision broke, but not on its last
+		// pass, which leaves the planner no turn to answer.
+		if verb == "finding" && r.Phase == "recheck" && r.Rechecks < maxFails {
+			want[1] = "recheck"
+		}
 	} else if !reviewing(t) {
 		return "", store.TicketError("no review is running")
 	} else if baseRole(role) == roleReviewer {
@@ -2977,6 +3260,9 @@ func (s *Server) reviewReport(t store.Ticket, role, verb string, args []string) 
 		}
 		if verb == "recheck" && round.Findings[i].By != focus {
 			return store.TicketError(fmt.Sprintf("%s is the %s reviewer's to recheck", fid, round.Findings[i].By))
+		}
+		if verb == "recheck" && round.Findings[i].Verdict == "" {
+			return store.TicketError(fid + " has no answer to check yet")
 		}
 		if verb == "verdict" {
 			round.Findings[i].Verdict, round.Findings[i].Reason = word, why
@@ -3120,10 +3406,59 @@ func (s *Server) showParts(b *strings.Builder, t store.Ticket) {
 	}
 }
 
+var checkLine = regexp.MustCompile(`^\s*[-*+]\s*\[([ xX])\]\s*(.*\S)`)
+
+// parseChecklist reads a checklist as Markdown's task lines; others are skipped.
+func parseChecklist(body string) []store.CheckItem {
+	var out []store.CheckItem
+	for line := range strings.Lines(body) {
+		if m := checkLine.FindStringSubmatch(line); m != nil {
+			out = append(out, store.CheckItem{Text: m[2], Done: m[1] != " "})
+		}
+	}
+	return out
+}
+
+// showTask is a task as `dv ticket show` prints it: what the reader asked,
+// where it stands, its checklist and its document.
+func (s *Server) showTask(t store.Ticket) string {
+	var b strings.Builder
+	state := map[bool]string{true: "doing", false: "to do"}[t.Doing]
+	if t.Stage == "merged" {
+		state = "done"
+	}
+	fmt.Fprintf(&b, "%s: %s\nA task the user does by hand: %s\n", t.ID, t.Title, state)
+	if t.Due != "" {
+		fmt.Fprintf(&b, "Due: %s\n", t.Due)
+	}
+	if t.Request != "" {
+		fmt.Fprintf(&b, "\nWhat they asked:\n%s\n", t.Request)
+	}
+	for _, name := range t.Images {
+		fmt.Fprintf(&b, "Image (open it with your Read tool): %s\n", s.board.ImagePath(t.ID, name))
+	}
+	if len(t.Checklist) > 0 {
+		b.WriteString("\n# The checklist\n\n")
+		for _, c := range t.Checklist {
+			mark := " "
+			if c.Done {
+				mark = "x"
+			}
+			fmt.Fprintf(&b, "- [%s] %s\n", mark, c.Text)
+		}
+	}
+	doc, _ := s.board.Doc(t.ID, "ticket")
+	fmt.Fprintf(&b, "\n# The document\n\n%s\n", cmp.Or(strings.TrimSpace(doc), "(none written yet)"))
+	return b.String()
+}
+
 func (s *Server) showTicket(id, role string, args []string) (string, error) {
 	t, err := s.board.Get(id)
 	if err != nil {
 		return "", err
+	}
+	if t.Task {
+		return s.showTask(t), nil
 	}
 	which := strings.Join(args, " ")
 	// A reviewer mid-round sees only its own findings, so what it looks for
@@ -3245,16 +3580,82 @@ func (s *Server) watchBoard(ctx context.Context) {
 		if time.Since(checked) > 30*time.Second {
 			checked = time.Now()
 			s.followPRs()
+			s.archiveMerged(checked)
+			s.remindDue(checked)
 		}
 		s.tellBoard(told, first)
 		first = false
 	}
 }
 
+// archiveAfterPref is how many days after merging a ticket goes to Archived
+// by itself, 0 for never; unset, it is archiveAfterDays.
+const (
+	archiveAfterPref = "board:archiveAfter"
+	archiveAfterDays = 14
+)
+
+func (s *Server) archiveAfter() int {
+	days := archiveAfterDays
+	if raw, ok := s.prefs.All()[archiveAfterPref]; ok {
+		json.Unmarshal(raw, &days)
+	}
+	return days
+}
+
+// archiveMerged puts merged tickets away once they are the repository's days
+// old, keeping one whose suggested follow-ups the reader hasn't decided.
+func (s *Server) archiveMerged(now time.Time) {
+	days := s.archiveAfter()
+	if days <= 0 || !s.drivesBoard() {
+		return
+	}
+	for _, t := range s.board.List() {
+		at := t.StageAt
+		if at.IsZero() {
+			at = t.UpdatedAt
+		}
+		if t.Stage != "merged" || t.Archived || len(t.Suggestions) > 0 || now.Sub(at) < time.Duration(days)*24*time.Hour {
+			continue
+		}
+		s.board.Update(t.ID, func(x *store.Ticket) error {
+			x.Archived = true
+			return nil
+		})
+	}
+}
+
+// remindDue tells the reader of an open ticket due tomorrow, or sooner, once
+// for each day it is set due.
+func (s *Server) remindDue(now time.Time) {
+	if !s.drivesBoard() || s.notices == nil {
+		return
+	}
+	today := now.Format(time.DateOnly)
+	tomorrow := now.AddDate(0, 0, 1).Format(time.DateOnly)
+	for _, t := range s.board.List() {
+		if t.Due == "" || t.Due == t.DueTold || t.Due > tomorrow || t.Stage == "merged" || t.Archived {
+			continue
+		}
+		t, err := s.board.Update(t.ID, func(x *store.Ticket) error { x.DueTold = x.Due; return nil })
+		if err != nil {
+			continue
+		}
+		when := map[bool]string{true: "today"}[t.Due == today]
+		switch {
+		case t.Due == tomorrow:
+			when = "tomorrow"
+		case t.Due < today:
+			when = "on " + t.Due + ", and isn't done"
+		}
+		s.notices.Raise(boardNotice(t, "Due "+when))
+	}
+}
+
 // boardNotice is the one notice the board raises: it needs the reader, and
 // opening it opens the board.
 func boardNotice(t store.Ticket, why string) notify.Notice {
-	return notify.Notice{ID: noticeID(), Kind: notify.Done, Board: true, Title: "The board needs your attention", Where: t.ID + " · " + t.Title, Body: why}
+	return notify.Notice{ID: noticeID(), Kind: notify.Done, Board: true, Ticket: t.ID, Title: "The board needs your attention", Where: t.ID + " · " + t.Title, Body: why}
 }
 
 // needsReader is why the ticket waits on the reader, as the board tells of
@@ -3468,7 +3869,7 @@ func (s *Server) followPRs() {
 
 // retire puts a merged ticket's sessions and worktree away.
 func (s *Server) retire(t store.Ticket) {
-	for _, id := range t.Sessions {
+	for _, id := range append(slices.Collect(maps.Values(t.Sessions)), t.Chats...) {
 		s.agent.SetOpen(id, false)
 	}
 	if t.Worktree == "" {

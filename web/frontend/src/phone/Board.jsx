@@ -1,7 +1,7 @@
 // The Board tab: the tickets as a list, what waits on you first, and a
 // ticket's screen over it. A ticket's agents are talked to in the session
 // screen, as any session is.
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api.js";
 import { cx } from "../util.js";
 import {
@@ -12,9 +12,15 @@ import { Icon } from "./icons.jsx";
 
 const ORDER = Object.fromEntries(STAGES.map(([k], i) => [k, i]));
 
-export default function PhoneBoard({ shown, models, onOpenSession, onOpenFile }) {
+export default function PhoneBoard({ shown, ticket, onTicketTaken, models, onOpenSession, onOpenFile }) {
   const [board, load, loadError] = useBoard(shown);
   const [openId, setOpenId] = useState(null);
+  // A notice's ticket opens over the board.
+  useEffect(() => {
+    if (!ticket) return;
+    setOpenId(ticket);
+    onTicketTaken?.();
+  }, [ticket, onTicketTaken]);
   const [adding, setAdding] = useState(false);
   const [search, setSearch] = useState("");
   const [labelFilter, setLabelFilter] = useState([]);
@@ -168,7 +174,7 @@ function TicketScreen({ id, summary, byId, known, drives, models, onBack, onOpen
   // As on a computer, the strip picks the stage; its agent opens in the
   // session screen, which a phone has no room to show beside the document.
   const [view, setView] = useState(firstView(t));
-  const shown = canView(t, view) ? view : t.stage;
+  const shown = t.task ? "inbox" : canView(t, view) ? view : t.stage;
   const agents = stageAgents(t, shown, useReviewName());
   const role = stageAgent(t, shown);
   return (
@@ -205,7 +211,7 @@ function TicketScreen({ id, summary, byId, known, drives, models, onBack, onOpen
             </button>
           </div>
         )}
-        <Steps t={t} shown={shown} onPick={setView} />
+        {!t.task && <Steps t={t} shown={shown} onPick={setView} />}
         {agents.length > 0 && (
           <div className="p-ticket-agents">
             {agents.map((a) => (
@@ -217,7 +223,7 @@ function TicketScreen({ id, summary, byId, known, drives, models, onBack, onOpen
           </div>
         )}
         <div className="p-ticket-doc">
-          <Doc t={t} remote={data.remote} docs={data.docs} versions={data.versions} mockups={data.mockups} parent={data.parent} tab={STAGE_VIEW[shown][0]} models={models} drives={drives} act={act} onSession={onOpenSession} onOpenFile={onOpenFile} changes={data.changes} />
+          <Doc t={t} remote={data.remote} docs={data.docs} versions={data.versions} mockups={data.mockups} parent={data.parent} tab={STAGE_VIEW[shown][0]} models={models} drives={drives} act={act} reload={data.reload} onSession={onOpenSession} onOpenFile={onOpenFile} changes={data.changes} />
         </div>
       </div>
       <Foot t={t} remote={data.remote} drives={drives} models={models} onMove={onMove} act={act} slices={countSlices(data.docs?.plan)} />

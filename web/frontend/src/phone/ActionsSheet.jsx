@@ -14,9 +14,7 @@ import { Sheet } from "./Sheet.jsx";
 const TILES = {
   "new-session": ["New session", "edit"],
   comments: ["Comments", "comment"],
-  notes: ["Notes", "note"],
   pad: ["Pad", "pad"],
-  "new-note": ["New note", "plus"],
   branch: ["Branch", "branch"],
 };
 // And the rest's icons, by id or its start.

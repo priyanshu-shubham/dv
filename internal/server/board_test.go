@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"dv/internal/agent"
+	"dv/internal/notify"
 	"dv/internal/store"
 )
 
@@ -279,6 +280,240 @@ func TestACatchUpKeepsTheReadersWalkthrough(t *testing.T) {
 
 // TestAFixFailingTwiceIsTheReaders: a finding whose fix fails its recheck a
 // second time ends the round; the ticket comes to the reader to decide.
+// TestMergedTicketsArchiveThemselves: a merged ticket goes to Archived once it
+// is the repository's days old, unless its follow-ups are undecided; 0 days
+// keeps them all.
+func TestMergedTicketsArchiveThemselves(t *testing.T) {
+	s := boardServer(t)
+	add := func(title string, suggest bool) string {
+		tk, _ := s.board.Add(store.Ticket{Title: title, Stage: "merged"})
+		s.board.Update(tk.ID, func(x *store.Ticket) error {
+			if suggest {
+				x.Suggestions = []store.Suggestion{{ID: "S1", Title: "later"}}
+			}
+			return nil
+		})
+		return tk.ID
+	}
+	old, undecided := add("old", false), add("undecided", true)
+	archived := func(id string) bool { tk, _ := s.board.Get(id); return tk.Archived }
+
+	s.archiveMerged(time.Now().Add(13 * 24 * time.Hour))
+	if archived(old) {
+		t.Fatal("archived before its days were up")
+	}
+	s.prefs.Set(archiveAfterPref, json.RawMessage("0"), nil)
+	s.archiveMerged(time.Now().Add(100 * 24 * time.Hour))
+	if archived(old) {
+		t.Fatal("archived with archiving off")
+	}
+	s.prefs.Set(archiveAfterPref, json.RawMessage("14"), nil)
+	s.archiveMerged(time.Now().Add(15 * 24 * time.Hour))
+	if !archived(old) || archived(undecided) {
+		t.Fatalf("after 15 days: old %v, undecided %v", archived(old), archived(undecided))
+	}
+}
+
+// TestATicketStartsOver: started over, a ticket is back in the Inbox with only
+// the reader's own left, its parts and their slices gone, and what waited for
+// or came from a part now does so of it. A part, or a merged ticket, can't.
+func TestATicketStartsOver(t *testing.T) {
+	s := boardServer(t)
+	tk, _ := s.board.Add(store.Ticket{Title: "Services", Request: "run them", Labels: []string{"Service"}, Priority: "high"})
+	s.board.Update(tk.ID, func(x *store.Ticket) error {
+		x.Stage, x.Started, x.Ready, x.Split, x.Status = "scope", "scope", true, true, "Split into parts"
+		x.Sessions = map[string]string{"scope": plannerID}
+		x.Answered = []store.Question{{Text: "which?", Answer: "this"}}
+		return nil
+	})
+	s.board.SaveDoc(tk.ID, "ticket", "## Problem\n")
+	img, _ := s.board.AddImage(tk.ID, "image/png", []byte("png"))
+	part, _ := s.board.Add(store.Ticket{Title: "part", Parent: tk.ID, Stage: "plan"})
+	slice, _ := s.board.Add(store.Ticket{Title: "slice", Parent: part.ID, Slice: 1, Stage: "build"})
+	waits, _ := s.board.Add(store.Ticket{Title: "waits", After: []string{part.ID}})
+	follow, _ := s.board.Add(store.Ticket{Title: "follows", From: slice.ID})
+
+	if _, err := s.startOver(part.ID); err == nil {
+		t.Fatal("a part started over on its own")
+	}
+	s.board.Update(slice.ID, func(x *store.Ticket) error { x.Worktree = t.TempDir(); return nil })
+	if _, err := s.startOver(tk.ID); err == nil {
+		t.Fatal("started over though a worktree couldn't be removed")
+	}
+	if _, err := s.board.Get(part.ID); err != nil {
+		t.Fatal("a failed start over deleted a part")
+	}
+	if w, _ := s.board.Get(waits.ID); !slices.Equal(w.After, []string{part.ID}) {
+		t.Fatalf("a failed start over moved what waits on: %v", w.After)
+	}
+	s.board.Update(slice.ID, func(x *store.Ticket) error { x.Worktree = ""; return nil })
+	got, err := s.startOver(tk.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Stage != "inbox" || got.Started != "inbox" || got.Ready || got.Split || got.Status != "" || got.Sessions != nil || got.Answered != nil {
+		t.Fatalf("progress left: %+v", got)
+	}
+	if got.Title != "Services" || got.Request != "run them" || got.Priority != "high" || len(got.Labels) != 1 || len(got.Images) != 1 {
+		t.Fatalf("the reader's own lost: %+v", got)
+	}
+	if doc, _ := s.board.Doc(tk.ID, "ticket"); doc != "" {
+		t.Fatal("its ticket document is still there")
+	}
+	if _, err := os.Stat(s.board.ImagePath(tk.ID, img)); err != nil {
+		t.Fatalf("its image went: %v", err)
+	}
+	for _, id := range []string{part.ID, slice.ID} {
+		if _, err := s.board.Get(id); err == nil {
+			t.Fatalf("%s is still on the board", id)
+		}
+	}
+	if w, _ := s.board.Get(waits.ID); !slices.Equal(w.After, []string{tk.ID}) {
+		t.Fatalf("what waited for the part waits for %v", w.After)
+	}
+	if f, _ := s.board.Get(follow.ID); f.From != tk.ID {
+		t.Fatalf("what came from the slice came from %q", f.From)
+	}
+
+	s.board.Update(tk.ID, func(x *store.Ticket) error { x.Stage = "merged"; return nil })
+	if _, err := s.startOver(tk.ID); err == nil {
+		t.Fatal("a merged ticket started over")
+	}
+}
+
+// TestATaskIsDoneByHand: a task stays out of the agents' stages, is started
+// and finished by the reader, releases what waits for it once done, has a
+// document the reader and its agent write, and is reminded of once when due.
+func TestATaskIsDoneByHand(t *testing.T) {
+	s := boardServer(t)
+	center := notify.New(func() time.Duration { return time.Hour })
+	s.notices = center.Folder("", "folder")
+	tk, err := s.board.Add(store.Ticket{Title: "Apply for the grant", Task: true, Due: "2026-12-20"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waits, _ := s.board.Add(store.Ticket{Title: "Spend it", After: []string{tk.ID}})
+	if _, err := s.board.Add(store.Ticket{Title: "Bad", Task: true, Due: "next week"}); err == nil {
+		t.Fatal("a due that isn't a day")
+	}
+	if _, err := s.moveTicket(tk.ID, "scope", ""); err == nil {
+		t.Fatal("a task went to Scope")
+	}
+	patch := func(body string) int {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("PATCH", "/api/board/"+tk.ID, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Host = "127.0.0.1"
+		s.Handler("").ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if code := patch(`{"doing":true,"doc":"# Draft\n"}`); code != 200 {
+		t.Fatalf("starting it: %d", code)
+	}
+	if got, _ := s.board.Get(tk.ID); !got.Doing {
+		t.Fatal("not doing")
+	}
+	if doc, _ := s.board.Doc(tk.ID, "ticket"); doc != "# Draft\n" {
+		t.Fatalf("its document: %q", doc)
+	}
+	s.board.Update(tk.ID, func(x *store.Ticket) error { x.Chats = []string{plannerID}; return nil })
+	if _, err := s.report(tk.ID, agentReport{Role: roleChat, Verb: "write", Args: []string{"ticket"}, Body: "# Draft\n\nMore.\n"}); err != nil {
+		t.Fatal(err)
+	}
+	if code := patch(`{"checklist":[{"text":"Budget"},{"text":"  "},{"text":"Letters","done":true}]}`); code != 200 {
+		t.Fatalf("its checklist: %d", code)
+	}
+	if got, _ := s.board.Get(tk.ID); len(got.Checklist) != 2 || !got.Checklist[1].Done {
+		t.Fatalf("checklist kept: %+v", got.Checklist)
+	}
+	if _, err := s.report(tk.ID, agentReport{Role: roleChat, Verb: "checklist", Body: "Steps:\n- [x] Budget\n- [ ] Letters\n* [X] Description\n"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.board.Get(tk.ID); len(got.Checklist) != 3 || !got.Checklist[0].Done || got.Checklist[1].Done || got.Checklist[2].Text != "Description" {
+		t.Fatalf("the agent's checklist: %+v", got.Checklist)
+	}
+	if _, err := s.board.Update(waits.ID, func(x *store.Ticket) error { x.Checklist = []store.CheckItem{{Text: "x"}}; return nil }); err == nil {
+		t.Fatal("a ticket that isn't a task took a checklist")
+	}
+	if out, _ := s.showTicket(tk.ID, roleChat, nil); !strings.Contains(out, "More.") || !strings.Contains(out, "Due: 2026-12-20") || !strings.Contains(out, "- [ ] Letters") {
+		t.Fatalf("shown: %s", out)
+	}
+
+	now := time.Date(2026, 12, 18, 9, 0, 0, 0, time.Local)
+	s.remindDue(now)
+	s.remindDue(now.AddDate(0, 0, 1))
+	s.remindDue(now.AddDate(0, 0, 1))
+	if n := len(center.Notices()); n != 1 || center.Notices()[0].Ticket != tk.ID {
+		t.Fatalf("reminders: %+v", center.Notices())
+	}
+
+	if _, err := s.moveTicket(tk.ID, "merged", ""); err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]*store.Ticket{}
+	for _, x := range s.board.List() {
+		byID[x.ID] = &x
+	}
+	if got, _ := s.board.Get(tk.ID); got.Doing || got.Stage != "merged" {
+		t.Fatalf("done: %+v", got)
+	}
+	if w, _ := s.board.Get(waits.ID); len(waitsOn(w, byID)) != 0 {
+		t.Fatal("what waited for the task still waits")
+	}
+}
+
+// TestAnAgentOpenedOnATicket knows its ticket and can read it, but can't move
+// it on; it goes when the ticket starts over.
+func TestAnAgentOpenedOnATicket(t *testing.T) {
+	s := boardServer(t)
+	tk, _ := s.board.Add(store.Ticket{Title: "Services"})
+	s.board.Update(tk.ID, func(x *store.Ticket) error { x.Stage, x.Started = "scope", "scope"; return nil })
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/api/board/"+tk.ID+"/chats", strings.NewReader("{}"))
+	req.Header.Set("Content-Type", "application/json")
+	req.Host = "127.0.0.1"
+	s.Handler("").ServeHTTP(rec, req)
+	var opened struct{ ID string }
+	if json.Unmarshal(rec.Body.Bytes(), &opened); rec.Code != 200 || opened.ID == "" {
+		t.Fatalf("opening one: %d %s", rec.Code, rec.Body)
+	}
+	if got, _ := s.board.Get(tk.ID); !slices.Equal(got.Chats, []string{opened.ID}) {
+		t.Fatalf("its agents: %v", got.Chats)
+	}
+	if !strings.Contains(s.chatNote(opened.ID), tk.ID) || s.chatNote(builderID) != "" {
+		t.Fatal("what it is told of its ticket")
+	}
+	if env := strings.Join(s.boardEnv(opened.ID), " "); !strings.Contains(env, "DV_ROLE="+roleChat) || !strings.Contains(env, "DV_TICKET="+tk.ID) {
+		t.Fatalf("its env: %s", env)
+	}
+	if _, err := s.report(tk.ID, agentReport{Role: roleChat, Verb: "show"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.report(tk.ID, agentReport{Role: roleChat, Verb: "status", Args: []string{"x"}}); err == nil {
+		t.Fatal("it moved the ticket's status")
+	}
+	remove := func(sid string) int {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("DELETE", "/api/board/"+tk.ID+"/chats/"+sid, nil)
+		req.Host = "127.0.0.1"
+		s.Handler("").ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if code := remove(builderID); code == 200 {
+		t.Fatal("removed an agent the ticket doesn't have")
+	}
+	if code := remove(opened.ID); code != 200 {
+		t.Fatalf("removing it: %d", code)
+	}
+	if got, _ := s.board.Get(tk.ID); len(got.Chats) != 0 || s.chatNote(opened.ID) != "" {
+		t.Fatalf("removed, it is still the ticket's: %v", got.Chats)
+	}
+	s.board.Update(tk.ID, func(x *store.Ticket) error { x.Chats = []string{opened.ID}; return nil })
+	if got, _ := s.startOver(tk.ID); got.Chats != nil {
+		t.Fatalf("started over, it kept %v", got.Chats)
+	}
+}
+
 func TestAFixFailingTwiceIsTheReaders(t *testing.T) {
 	s := boardServer(t)
 	tk, _ := s.board.Add(store.Ticket{Title: "Services"})
@@ -349,7 +584,7 @@ func TestRepositoryReviewsJoinTheBuiltInOnes(t *testing.T) {
 	if got := focuses(); !slices.Equal(got, []string{"perf"}) {
 		t.Fatalf("a ticket that picked perf and a deleted review ran %v", got)
 	}
-	if p := reviewPrompt(tk, "main", s.reviewKinds()[3], nil, true); !strings.Contains(p, "Accessibility: labels, focus order, contrast") {
+	if p := reviewPrompt(prompts{}, tk, "main", s.reviewKinds()[3], nil, true); !strings.Contains(p, "Accessibility: labels, focus order, contrast") {
 		t.Fatalf("the reviewer isn't told its review: %s", p)
 	}
 
@@ -369,59 +604,8 @@ func TestRepositoryReviewsJoinTheBuiltInOnes(t *testing.T) {
 	}
 }
 
-// TestRiskSetsTheReviewAndLowRiskMergesWhereAllowed: a high-risk ticket's
-// rounds add a risk reviewer; a low-risk one merges on its own once its
-// review is clean, but only where the repository allows it.
-func TestRiskSetsTheReviewAndLowRiskMergesWhereAllowed(t *testing.T) {
-	s := boardServer(t)
-	tk, _ := s.board.Add(store.Ticket{Title: "Migrate"})
-	tk, _ = s.board.Update(tk.ID, func(x *store.Ticket) error {
-		x.Stage, x.Worktree, x.Branch = "plan", t.TempDir(), "migrate"
-		x.Sessions = map[string]string{rolePlanner: plannerID}
-		return nil
-	})
-	if _, err := s.report(tk.ID, agentReport{Role: rolePlanner, Verb: "risk", Args: []string{"high"}}); err == nil {
-		t.Fatal("a risk with no reason")
-	}
-	say(t, s, tk.ID, rolePlanner, "risk", "high", "edits a migration")
-	tk, _ = s.board.Update(tk.ID, func(x *store.Ticket) error { x.Stage = "build"; return nil })
-	if tk.Risk != "high" || tk.RiskWhy != "edits a migration" {
-		t.Fatalf("risk: %q %q", tk.Risk, tk.RiskWhy)
-	}
-	tk, _ = s.startRound(tk, "", store.Round{}) // the reviewers don't start, with no claude here
-	if got, _ := s.board.Get(tk.ID); !slices.ContainsFunc(lastRound(got).Reviews, func(v store.Review) bool { return v.Focus == riskFocus }) {
-		t.Fatalf("a high-risk round's reviewers: %+v", lastRound(got).Reviews)
-	}
-
-	r := newTrunkRepo(t)
-	fakeGH(t)
-	low := r.ticketOn("tidy", "build", "tidy.txt", "tidier\n")
-	guide := `{"steps":[{"part":"internals","title":"x","file":"tidy.txt","start":1,"end":1,"say":"x"}]}`
-	settle := func() store.Ticket {
-		t.Helper()
-		got, _ := r.s.board.Update(low.ID, func(x *store.Ticket) error {
-			x.Risk, x.Stage, x.Merging = "low", "build", false
-			x.Rounds = []store.Round{{Phase: "guide", Reviews: []store.Review{{Focus: "correctness"}}}}
-			return nil
-		})
-		if _, err := r.s.saveGuide(got, guide); err != nil {
-			t.Fatal(err)
-		}
-		got, _ = r.s.board.Get(low.ID)
-		return got
-	}
-	if got := settle(); got.Merging {
-		t.Fatal("a low-risk ticket merged where the repository doesn't allow it")
-	}
-	r.s.prefs.Set(autoMergeLowPref, json.RawMessage("true"), nil)
-	if got := settle(); !got.Merging || got.Stage != "review" || got.PR != 7 {
-		t.Fatalf("a low-risk ticket with a clean review where it is allowed: %+v", got)
-	}
-}
-
-// TestATicketSetToMergeOnItsOwn merges once its review is clean whatever its
-// risk and the board's low-risk switch; sent back, it waits for the reader
-// again, and a slice can't be set to.
+// TestATicketSetToMergeOnItsOwn merges once its review is clean; sent back, it
+// waits for the reader again, and a slice can't be set to.
 func TestATicketSetToMergeOnItsOwn(t *testing.T) {
 	r := newTrunkRepo(t)
 	fakeGH(t)
@@ -439,7 +623,6 @@ func TestATicketSetToMergeOnItsOwn(t *testing.T) {
 		t.Fatalf("setting it: %d", code)
 	}
 	got, _ := r.s.board.Update(tk.ID, func(x *store.Ticket) error {
-		x.Risk = "high"
 		x.Rounds = []store.Round{{Phase: "guide", Reviews: []store.Review{{Focus: "correctness"}}}}
 		return nil
 	})
@@ -1066,6 +1249,18 @@ func TestPlanGoesThroughItsReviewBeforeTheReader(t *testing.T) {
 	say(t, s, tk.ID, rolePlanner, "verdict", "F1", "taken", "decision 4 parallelises hashing")
 	say(t, s, tk.ID, rolePlanner, "ready", "plan revised")
 	got = get()
+	if got.Ready || got.PlanReview.Phase != "recheck" || ownerOf(got) != rolePlanReviewer {
+		t.Fatalf("the planner's answers weren't rechecked: %+v", got.PlanReview)
+	}
+	if _, err := s.report(tk.ID, agentReport{Role: rolePlanner, Verb: "ready"}); err == nil {
+		t.Fatal("the planner handed on past its reviewer's recheck")
+	}
+	if _, err := s.report(tk.ID, agentReport{Role: rolePlanReviewer, Verb: "ready"}); err == nil {
+		t.Fatal("the recheck ended with F1 unchecked")
+	}
+	say(t, s, tk.ID, rolePlanReviewer, "recheck", "F1", "holds", "slice 2 hashes in parallel")
+	say(t, s, tk.ID, rolePlanReviewer, "ready")
+	got = get()
 	if !got.Ready || got.PlanReview.Phase != "done" || got.PlanReview.Findings[0].Verdict != "taken" {
 		t.Fatalf("the reviewed plan didn't reach the reader: %+v", got)
 	}
@@ -1075,6 +1270,68 @@ func TestPlanGoesThroughItsReviewBeforeTheReader(t *testing.T) {
 	say(t, s, tk.ID, rolePlanner, "ready", "revised again")
 	if got := get(); !got.Ready || got.PlanReview.Phase != "done" {
 		t.Fatalf("a revision for the reader went back to review: %+v", got.PlanReview)
+	}
+}
+
+// A failed answer and what the revision broke go back to the planner once;
+// after the last recheck, what is still open is the reader's.
+func TestPlanRecheckGoesBackOnceThenToTheReader(t *testing.T) {
+	onlyGit(t)
+	s := boardServer(t)
+	tk, _ := s.board.Add(store.Ticket{Title: "Speed up uploads"})
+	worktree := filepath.Join(s.repo.Root, ".dv", "worktrees", tk.ID)
+	os.MkdirAll(worktree, 0o755)
+	s.board.Update(tk.ID, func(x *store.Ticket) error {
+		x.Stage, x.Worktree = "plan", worktree
+		x.Sessions = map[string]string{rolePlanner: plannerID}
+		return nil
+	})
+	get := func() store.Ticket {
+		got, _ := s.board.Get(tk.ID)
+		return got
+	}
+	say(t, s, tk.ID, rolePlanner, "ready", "plan written")
+	say(t, s, tk.ID, rolePlanReviewer, "finding", "hashing is untouched")
+	say(t, s, tk.ID, rolePlanReviewer, "ready")
+	say(t, s, tk.ID, rolePlanner, "verdict", "F1", "rejected", "hashing is fast enough")
+	say(t, s, tk.ID, rolePlanner, "ready")
+
+	if _, err := s.report(tk.ID, agentReport{Role: rolePlanReviewer, Verb: "recheck", Args: []string{"F2", "holds"}}); err == nil {
+		t.Fatal("rechecked a finding that doesn't exist")
+	}
+	say(t, s, tk.ID, rolePlanReviewer, "recheck", "F1", "fails", "the profile says 60%")
+	say(t, s, tk.ID, rolePlanReviewer, "finding", "slice 3 now relies on a cache slice 4 adds")
+	if _, err := s.report(tk.ID, agentReport{Role: rolePlanReviewer, Verb: "recheck", Args: []string{"F2", "holds"}}); err == nil {
+		t.Fatal("rechecked F2 before the planner answered it")
+	}
+	say(t, s, tk.ID, rolePlanReviewer, "ready")
+	got := get()
+	if got.Ready || got.PlanReview.Phase != "judge" || got.PlanReview.Findings[0].Verdict != "" {
+		t.Fatalf("the failed answer didn't go back to the planner: %+v", got.PlanReview)
+	}
+	if p := planJudgePrompt(*got.PlanReview); !strings.Contains(p, "didn't hold: the profile says 60%") || !strings.Contains(p, "F2: slice 3") || !strings.Contains(p, "one last time") {
+		t.Fatalf("the planner's second look:\n%s", p)
+	}
+
+	say(t, s, tk.ID, rolePlanner, "verdict", "F1", "rejected", "still fast enough")
+	say(t, s, tk.ID, rolePlanner, "verdict", "F2", "taken", "moved the cache to slice 2")
+	say(t, s, tk.ID, rolePlanner, "ready")
+	got = get()
+	if got.PlanReview.Phase != "recheck" || got.PlanReview.Rechecks != 2 {
+		t.Fatalf("not rechecked again: %+v", got.PlanReview)
+	}
+	if p := planRecheckPrompt(*got.PlanReview); !strings.Contains(p, "F1:") || !strings.Contains(p, "F2:") || !strings.Contains(p, "last recheck") {
+		t.Fatalf("the last recheck:\n%s", p)
+	}
+	if _, err := s.report(tk.ID, agentReport{Role: rolePlanReviewer, Verb: "finding", Args: []string{"one more"}}); err == nil {
+		t.Fatal("the last recheck took a new finding")
+	}
+	say(t, s, tk.ID, rolePlanReviewer, "recheck", "F1", "fails", "still 60%")
+	say(t, s, tk.ID, rolePlanReviewer, "recheck", "F2", "holds")
+	say(t, s, tk.ID, rolePlanReviewer, "ready")
+	got = get()
+	if !got.Ready || got.PlanReview.Phase != "done" || !strings.Contains(got.Status, "F1") || got.PlanReview.Findings[0].Fails != 2 {
+		t.Fatalf("the disagreement didn't go to the reader: %q %+v", got.Status, got.PlanReview)
 	}
 }
 
@@ -1730,7 +1987,7 @@ func TestAnsweringTheReaderWithoutNewCodeNeedsNoReviewer(t *testing.T) {
 func TestAPlanIsWrittenInSlicesTheBuilderCommitsOneByOne(t *testing.T) {
 	tk := store.Ticket{ID: "CAS-1", Title: "Services", Branch: "cas-1"}
 	for _, scoped := range []bool{false, true} {
-		p := planPrompt(tk, "origin/main", "", "the ticket", "", scoped)
+		p := planPrompt(prompts{}, tk, "origin/main", "", "the ticket", "", scoped)
 		for _, want := range []string{"## Components", "## How they fit", "## Decisions", "## Slices", "<details><summary>For the builder</summary>", "Finish a thread before starting the next", "read on its own", "one line saying what it will do is the whole plan"} {
 			if !strings.Contains(p, want) {
 				t.Errorf("the plan prompt (scoped %v) lacks %q", scoped, want)
@@ -1740,28 +1997,28 @@ func TestAPlanIsWrittenInSlicesTheBuilderCommitsOneByOne(t *testing.T) {
 			t.Error("the plan prompt still asks for the old sections")
 		}
 	}
-	if p := planPrompt(tk, "origin/main", "", "t", "", true); !strings.Contains(p, "dv ticket ask") || strings.Contains(p, "Ask the reader about them with AskUserQuestion") {
+	if p := planPrompt(prompts{}, tk, "origin/main", "", "t", "", true); !strings.Contains(p, "dv ticket ask") || strings.Contains(p, "Ask the reader about them with AskUserQuestion") {
 		t.Error("a scoped ticket's undecided product choices should go to its scoper")
 	}
-	if p := planReviewPrompt(tk, "origin/main", "", "t", "the plan"); !strings.Contains(p, "Where the plan has slices, they are right") || !strings.Contains(p, "propose it whole") || !strings.Contains(p, "written as the reader needs it") || strings.Contains(p, "no simpler design meets") {
+	if p := planReviewPrompt(prompts{}, tk, "origin/main", "", "t", "the plan"); !strings.Contains(p, "Where the plan has slices, they are right") || !strings.Contains(p, "propose it whole") || !strings.Contains(p, "written as the reader needs it") || strings.Contains(p, "no simpler design meets") {
 		t.Error("the plan reviewer doesn't check the slices, propose another slicing, prefer the right design and check the writing")
 	}
-	if p := buildPrompt(tk, "origin/main"); !strings.Contains(p, "one commit per slice") {
+	if p := buildPrompt(prompts{}, tk, "origin/main"); !strings.Contains(p, "one commit per slice") {
 		t.Error("the builder isn't told to commit slice by slice")
 	}
 	// The scoper's ticket: what the reader confirms, and folded what the planner needs.
-	if p := scopePrompt(tk, "origin/main", ""); !strings.Contains(p, "## What changes") || !strings.Contains(p, "<details><summary>For the planner</summary>") || !strings.Contains(p, "### Decided with the reader") || strings.Contains(p, "150-400 words") {
+	if p := scopePrompt(prompts{}, tk, "origin/main", ""); !strings.Contains(p, "## What changes") || !strings.Contains(p, "<details><summary>For the planner</summary>") || !strings.Contains(p, "### Decided with the reader") || strings.Contains(p, "150-400 words") {
 		t.Error("the scoper isn't asked for the short ticket with the planner's part folded")
 	}
-	if p := planReviewPrompt(tk, "origin/main", "", "t", "the plan"); !strings.Contains(p, "No edge case is missed") || !strings.Contains(p, "ready for production") {
+	if p := planReviewPrompt(prompts{}, tk, "origin/main", "", "t", "the plan"); !strings.Contains(p, "No edge case is missed") || !strings.Contains(p, "ready for production") {
 		t.Error("the plan reviewer doesn't check edge cases and readiness for production")
 	}
-	if p := reviewPrompt(store.Ticket{ID: "CAS-1", Branch: "cas-1", Sliced: true}, "origin/main", builtinReviews[0], nil, true); !strings.Contains(p, "falls between two slices") {
+	if p := reviewPrompt(prompts{}, store.Ticket{ID: "CAS-1", Branch: "cas-1", Sliced: true}, "origin/main", builtinReviews[0], nil, true); !strings.Contains(p, "falls between two slices") {
 		t.Error("the whole-branch review of a sliced ticket doesn't look between the slices")
 	}
 	// A slice's reviewers judge it against its slice, not the whole plan.
 	slice := store.Ticket{ID: "CAS-2", Title: "Deploy", Branch: "cas-2", Parent: "CAS-1", Slice: 1}
-	if p := reviewPrompt(slice, "cas-1", builtinReviews[0], nil, true); !strings.Contains(p, "review it against its slice") {
+	if p := reviewPrompt(prompts{}, slice, "cas-1", builtinReviews[0], nil, true); !strings.Contains(p, "review it against its slice") {
 		t.Error("a slice's reviewer isn't told it is a slice")
 	}
 }

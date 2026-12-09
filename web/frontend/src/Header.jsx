@@ -5,7 +5,7 @@ import { blockedNote, BranchText, branchRows, fetchNote, openWorktree, rowHint, 
 import { cx, modKey, useCopy, useDismiss } from "./util.js";
 import { HubMark } from "./Machine.jsx";
 import {
-  IconBack, IconBell, IconBoard, IconBolt, IconBranch, IconCheck, IconChevronDown, IconComment, IconCommit, IconDiff, IconDownload, IconFile, IconPad, IconPin,
+  IconAsk, IconBack, IconBell, IconBoard, IconBolt, IconBranch, IconCheck, IconChevronDown, IconCommit, IconDiff, IconDownload, IconFile, IconPin,
   IconPlus, IconSearch, IconSettings, IconShell, IconSpark, IconUndo,
 } from "./icons.jsx";
 
@@ -231,7 +231,7 @@ export const AUTO = { kind: "auto", rev: "" };
 // has its own app (phone/Phone.jsx) instead.
 export default function Header({
   meta, folder, mode, scope, resolvedScope, onScope, onSearch, onSettings, waiting, arrived, onBell, bellOn,
-  comments, commentsOn, onComments, padOn, onPad, settingsDot = {}, pr, onActions, onCloseTask, onFinishWorktree, onLog, onReviewPR, settings,
+  askOn, onAsk, settingsDot = {}, pr, onActions, onCloseTask, onFinishWorktree, onLog, onReviewPR, settings,
 }) {
   const agent = mode === "agent";
   return (
@@ -282,18 +282,12 @@ export default function Header({
           <span className="bell-count">{waiting}</span>
         </button>
       )}
-      <button
-        className={cx("icon", "comments-toggle", commentsOn && "on")}
-        aria-pressed={commentsOn}
-        onClick={onComments}
-        title={`Comments and notes${comments ? `: ${comments} open comment${comments === 1 ? "" : "s"}` : ""}`}
-      >
-        <IconComment size={16} />
-        {comments > 0 && <span className="comments-count">{comments}</span>}
-      </button>
-      <button className={cx("icon", padOn && "on")} aria-pressed={padOn} onClick={onPad} title="Pad (Alt+P)">
-        <IconPad size={16} />
-      </button>
+      {onAsk && (
+        <button className={cx("icon", "ask-toggle", askOn && "on")} aria-pressed={askOn} onClick={onAsk} title="Ask about what you are looking at">
+          <IconAsk size={16} />
+          <span className="ask-label">Ask</span>
+        </button>
+      )}
       <button className="icon" onClick={onActions} title="Actions (Alt+A)">
         <IconBolt size={16} />
       </button>
@@ -311,9 +305,9 @@ export default function Header({
 // ModeSwitch is Agent, Board, Diff, Files and Terminal, at the top of the
 // sidebar whose list each of them fills; a folder outside git has no Board or
 // Diff, and dv on Windows no Terminal. Files is Code mode, by its name in the
-// code. Agent counts what waits to go with the next message. In a sidebar too
-// narrow for every name only the open mode keeps its own, beside its mark, and
-// then none do, so the titles lead with the name.
+// code. Agent counts what waits to go with the next message. Each is its mark,
+// the open mode's name beside it; a sidebar too narrow for that has marks
+// alone, so the titles lead with the name.
 export function ModeSwitch({ mode, modes, onMode, attached, uncommitted, unseen }) {
   const agent = mode === "agent";
   const trackRef = useRef(null);
@@ -329,7 +323,7 @@ export function ModeSwitch({ mode, modes, onMode, attached, uncommitted, unseen 
     const room = track.getBoundingClientRect().width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
     const buttons = [...track.querySelectorAll("button")];
     track.dataset.measure = "";
-    for (const step of ["names", "open", "marks"]) {
+    for (const step of ["open", "marks"]) {
       track.dataset.fit = step;
       const need = buttons.reduce((w, b) => w + b.getBoundingClientRect().width, parseFloat(cs.columnGap) * (buttons.length - 1));
       if (need <= room) break;

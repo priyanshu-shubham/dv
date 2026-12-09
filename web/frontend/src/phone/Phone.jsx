@@ -3,7 +3,8 @@
 // App keeps the state and does the work; this draws it for a finger.
 import { useEffect, useMemo, useRef, useState } from "react";
 import AgentView from "../Agent.jsx";
-import { CommentsPanel } from "../Sidebar.jsx";
+import { CommentsList } from "../Sidebar.jsx";
+import { Pad } from "../Pad.jsx";
 import { api } from "../api.js";
 import { boot, slug } from "../boot.js";
 import { cx, LOST_MS, PHONE_FOLDER_KEY, useLasting } from "../util.js";
@@ -60,8 +61,8 @@ export default function Phone({ app }) {
   }, []);
   usePush(app.notices);
 
-  // Comments is the page's comments panel, open, so what opens it - an action,
-  // a new note - turns to the tab.
+  // Comments is a tab of its own, so what opens it - an action, a link from a
+  // session - turns to the tab.
   const tab = app.commentsOn ? "comments" : mode === "code" ? "files" : mode;
   const go = (t) => {
     // What is open in the code left behind goes with it: its Back would act
@@ -312,6 +313,8 @@ export default function Phone({ app }) {
           {boardVisited && (
             <PhoneBoard
               shown={tab === "board"}
+              ticket={app.ticket}
+              onTicketTaken={app.onTicketTaken}
               models={app.agentProps.agents[""].models}
               onOpenSession={openSession}
               onOpenFile={(path) => {
@@ -324,14 +327,13 @@ export default function Phone({ app }) {
 
         <section className="p-tab p-comments" hidden={tab !== "comments"}>
           {tab === "comments" && (
-            <CommentsPanel
+            <CommentsList
               {...app.commentsProps}
               // To the line, off this tab: the Diff's, or a file's or session's screen.
               onJump={(thread) => {
                 app.onComments(false);
                 app.commentsProps.onJump(thread);
               }}
-              onClose={() => go("agent")}
             />
           )}
         </section>
@@ -420,6 +422,11 @@ export default function Phone({ app }) {
         )}
       </div>
 
+      {app.padOn && (
+        <Sheet title="Pad" className="p-pad-sheet" onClose={() => app.onPad(false)}>
+          <Pad />
+        </Sheet>
+      )}
       {sheet === "folders" && <Folders elsewhere={app.elsewhere} here={app.requests.length} onNewWorktree={app.newWorktree} onClose={() => setSheet(null)} />}
       {sheet === "scope" && (
         <ScopeSheet

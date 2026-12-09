@@ -19,7 +19,6 @@ import { say, useOpenIn } from "./Notices.jsx";
 import { choicesOf, EFFORTS, ModelPicker, NO_HIDDEN, NO_NAMES, NO_ORDER, Picker, prettyModel, useRoom } from "./Picker.jsx";
 import { AttachButton, AttachTarget } from "./Threads.jsx";
 import {
-  agentName,
   attr,
   byLastSent,
   splitSettled,
@@ -31,7 +30,6 @@ import {
   duration,
   heldElsewhere,
   isTyping,
-  limitWindow,
   LOST_MS,
   LRM,
   modKey,
@@ -39,7 +37,6 @@ import {
   PHONE_APP,
   plainText,
   relTime,
-  resetsWhen,
   splitPath,
   TOUCH,
   useCopy,
@@ -203,7 +200,7 @@ const unattr = (s) => s.replace(/&(amp|quot|lt|gt);/g, (_, e) => ({ amp: "&", qu
 const span = (a, b) => (a === b ? `${a}` : `${a}-${b}`);
 
 function contextEntries(block) {
-  return [...block.matchAll(/<(code|file|comment|note)((?: \w+="[^"]*")*) ?(?:\/>|>\n?([\s\S]*?)\n?<\/\1>)/g)].map(([, kind, attrs, body = ""]) => ({
+  return [...block.matchAll(/<(code|file|comment|note|looking)((?: \w+="[^"]*")*) ?(?:\/>|>\n?([\s\S]*?)\n?<\/\1>)/g)].map(([, kind, attrs, body = ""]) => ({
     kind,
     a: Object.fromEntries([...attrs.matchAll(/(\w+)="([^"]*)"/g)].map(([, k, v]) => [k, unattr(v)])),
     body,
@@ -251,30 +248,41 @@ function commandsFor(draft, commands) {
 // are two, as they say different things.
 export const attachKey = (a) => JSON.stringify([a.kind, a.file, a.side, a.start, a.end, a.threadId, a.body]);
 
-function composeMessage(text, attached, threads) {
-  const parts = [];
-  for (const a of attached) {
-    if (a.kind === "lines") {
-      const width = String(a.end).length;
-      const body = (a.quote || []).map((l, i) => `${String(a.start + i).padStart(width)}  ${l}`).join("\n");
-      parts.push(`<code path="${attr(a.file)}" lines="${span(a.start, a.end)}" from="${attr(a.at)}">\n${body}\n</code>`);
-    } else if (a.kind === "file") {
-      parts.push(`<file path="${attr(a.file)}" />`);
-    } else if (a.kind === "note") {
-      // Written by the line and sent, rather than left in the review.
-      const quote = (a.quote || []).map((l) => `> ${l}`).join("\n");
-      parts.push(`<note path="${attr(a.file)}" lines="${span(a.start, a.end)}" side="${a.side}"${selectedAttr(a.excerpt)}>\n${quote ? quote + "\n" : ""}${a.body}\n</note>`);
-    } else if (a.kind === "thread") {
-      const t = threads.find((x) => x.id === a.threadId);
-      if (!t) continue;
-      const quote = (t.quote || []).map((l) => `> ${l}`).join("\n");
-      const said = t.comments.map((c) => (t.comments.length > 1 ? `${c.author}: ${c.body}` : c.body)).join("\n\n");
-      const on = t.origin ? ` on="your edit"` : "";
-      // A comment on the file itself names no lines: it is about all of it.
-      const lines = t.startLine ? ` lines="${span(t.startLine, t.endLine)}"` : "";
-      parts.push(`<comment path="${attr(t.file)}"${lines} side="${t.side}"${on}${selectedAttr(t.excerpt)}>\n${quote ? quote + "\n" : ""}${said}\n</comment>`);
-    }
+// contextPart is what one attachment adds to a message, as the agent gets it.
+// peek reads it without sending: what is looked at keeps the selection it
+// would otherwise use up.
+function contextPart(a, threads, peek = false) {
+  if (a.kind === "lines") {
+    const width = String(a.end).length;
+    const body = (a.quote || []).map((l, i) => `${String(a.start + i).padStart(width)}  ${l}`).join("\n");
+    return `<code path="${attr(a.file)}" lines="${span(a.start, a.end)}" from="${attr(a.at)}">\n${body}\n</code>`;
   }
+  if (a.kind === "file") return `<file path="${attr(a.file)}" />`;
+  if (a.kind === "note") {
+    // Written by the line and sent, rather than left in the review.
+    const quote = (a.quote || []).map((l) => `> ${l}`).join("\n");
+    return `<note path="${attr(a.file)}" lines="${span(a.start, a.end)}" side="${a.side}"${selectedAttr(a.excerpt)}>\n${quote ? quote + "\n" : ""}${a.body}\n</note>`;
+  }
+  if (a.kind === "thread") {
+    const t = threads.find((x) => x.id === a.threadId);
+    if (!t) return "";
+    const quote = (t.quote || []).map((l) => `> ${l}`).join("\n");
+    const said = t.comments.map((c) => (t.comments.length > 1 ? `${c.author}: ${c.body}` : c.body)).join("\n\n");
+    const on = t.origin ? ` on="your edit"` : "";
+    // A comment on the file itself names no lines: it is about all of it.
+    const lines = t.startLine ? ` lines="${span(t.startLine, t.endLine)}"` : "";
+    return `<comment path="${attr(t.file)}"${lines} side="${t.side}"${on}${selectedAttr(t.excerpt)}>\n${quote ? quote + "\n" : ""}${said}\n</comment>`;
+  }
+  if (a.kind === "looking") {
+    // What the reader had in front of them, read as the message goes.
+    const body = a.text(peek);
+    return body ? `<looking label="${attr(a.label)}">\n${body}\n</looking>` : "";
+  }
+  return "";
+}
+
+function composeMessage(text, attached, threads) {
+  const parts = attached.map((a) => contextPart(a, threads)).filter(Boolean);
   const body = text.trim();
   return parts.length ? `${body}\n\n<dv-context>\n${parts.join("\n")}\n</dv-context>` : body;
 }
@@ -284,7 +292,7 @@ const saidAs = (it) => (it.kind === "shell" ? "!" + it.text : splitContext(it.te
 // promptLine is the first line of a message of yours as drawn.
 const promptLine = (el) => el.querySelector(".agent-prompt-text:not(.dim)")?.textContent.split("\n")[0] || "(images)";
 
-const refsOf = (block) => contextEntries(block).map(({ kind, a, body }) => ({ kind, path: a.path, lines: a.lines, from: a.from, body }));
+const refsOf = (block) => contextEntries(block).map(({ kind, a, body }) => ({ kind, path: a.path, lines: a.lines, from: a.from, label: a.label, body }));
 
 function splitContext(text) {
   const m = CONTEXT.exec(text || "");
@@ -311,10 +319,11 @@ const withoutVia = (text) => text.replace(NOTES, "").replace(/\n*<dv-context>\n*
 function Chip({ kind, path, lines, label, title, on, onClick, onRemove }) {
   const name = label || splitPath(path)[1];
   return (
-    <span className={cx("agent-chip", (kind === "comment" || kind === "note") && "comment", on && "on")} title={title || path + (lines ? `:${lines}` : "")}>
+    <span className={cx("agent-chip", (kind === "comment" || kind === "note") && "comment", kind === "looking" && "looking", on && "on")} title={title || path + (lines ? `:${lines}` : "")}>
       <button className="agent-chip-label" onClick={onClick} disabled={!onClick}>
         {kind === "comment" && "comment · "}
         {kind === "note" && "note · "}
+        {kind === "looking" && <span className="dim">Looking at </span>}
         {name}
         {lines && <span className="dim">:{lines}</span>}
       </button>
@@ -619,7 +628,10 @@ export default function AgentView({
   id, session, agents, modes: allModes, root, view, contextLines, wrap, threads, attached,
   onAttach, onDetach, onClearAttached, onRestoreAttached, onJump, onComment, onThreadAction, onSymbol, onOpenFile, onReview,
   requests, hooks, onHooks, onSelect, onNew, onStart, onStartAdded, temporaryNew, onTemporaryNew, onClose, task = false, onChanged, reveal, boxFocus, offline, active = true,
-  docked = false, startAs, sendNow, askPrompts, onEndAsk, onAskToAgent, phone = null, replies = false,
+  docked = false, startAs, sendNow, askPrompts, onEndAsk, onAskToAgent, onHide, phone = null, replies = false, empty,
+  // Off beside a page whose way back is Esc, which here stops a turn: the box
+  // isn't focused as the session opens, and Esc is this view's only within it.
+  takeFocus = true,
 }) {
   // In the phone app: { onBack, onActions }, and the sheet open over the session.
   const [sheet, setSheet] = useState(null);
@@ -856,11 +868,11 @@ export default function AgentView({
     const place = places.current.get(id);
     follow.current = { stick: true, anchor: null, opened: null, top: 0, back: place && { ...place } };
     setAway(false);
-    if (!readOnly && activeRef.current && !phone) focusBox();
+    if (!readOnly && activeRef.current && !phone && takeFocus) focusBox();
   }, [id]);
   // A phone's keyboard would come up over the conversation just opened.
   useEffect(() => {
-    if (active && !readOnly && !phone) focusBox();
+    if (active && !readOnly && !phone && takeFocus) focusBox();
   }, [active]);
   // A page just opened would put the caret before the draft: it goes back where
   // it was when the page was left - a reload, or another of the hub's folders -
@@ -1174,6 +1186,8 @@ export default function AgentView({
   const send = async (words, checked = false) => {
     const typed = typeof words === "string" ? words : draft;
     if (lost) return; // the note over the box says why; the draft stays
+    // What is looked at goes with a question, never as one.
+    if (!typed.trim() && !images.length && !attached.some((a) => a.kind !== "looking")) return;
     sentAt.current = Date.now();
     if (uploadsHere.length) return setError("Wait for the files being added.");
     if (typed.startsWith("!")) return runShell(typed.slice(1).trim());
@@ -1194,7 +1208,8 @@ export default function AgentView({
     if ((!text && !pictures.length) || readOnly) return;
     setError("");
     const uuid = newUUID();
-    sent.current.set(uuid, { draft: typed, attached: command ? [] : attached, images: pictures });
+    // What was looked at is the view's to say again, not the box's to keep.
+    sent.current.set(uuid, { draft: typed, attached: command ? [] : attached.filter((a) => a.kind !== "looking"), images: pictures });
     const entry = { text, uuid, pictures, seen: seenAs(text), command: !!command };
     carry.current = id ? null : entry;
     setPending((p) => [...p, entry]);
@@ -1571,11 +1586,13 @@ export default function AgentView({
     const onKey = (e) => {
       if (!activeRef.current || e.key !== "Escape" || e.shiftKey || isTyping(e.target)) return;
       if (document.querySelector(".backdrop, .prompt-backdrop:not([hidden])")) return;
+      // Beside a page of its own, Esc is the page's unless the reader is in here.
+      if (!takeFocus && !paneRef.current?.contains(e.target)) return;
       onEscape();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onEscape]);
+  }, [onEscape, takeFocus]);
 
   // Up, on the box's first line, brings back what is queued, else steps back
   // through what was said; Down steps forward again, to the draft it replaced.
@@ -1755,8 +1772,9 @@ export default function AgentView({
   }, [draft, blank, readOnly, lost, phone && ask && drafts[ask.id]?.note]);
 
   const [dropping, setDropping] = useState(false);
+  const [peekKey, setPeekKey] = useState(null); // the added thing whose text is shown under the chips
   const fileRef = useRef(null);
-  const canSend = !!(draft.trim() || images.length || attached.length);
+  const canSend = !!(draft.trim() || images.length || attached.some((a) => a.kind !== "looking"));
   // A phone's keyboard shows Enter as a new line, and there the button sends.
   const enterSends = !useMedia(TOUCH);
   const command = useMemo(() => commandOf(draft, commands), [draft, commands]);
@@ -1824,7 +1842,10 @@ export default function AgentView({
       ))}
     </div>
   );
+  const peeked = attached.find((a) => a.key === peekKey);
+  const showSent = (a) => () => setPeekKey((k) => (k === a.key ? null : a.key));
   const attachedRow = (attached.length > 0 || images.length > 0 || uploadsHere.length > 0) && (
+    <>
     <div className={cx("agent-attached", (command || shell) && "held")}>
       {images.map((img) => (
         <span className="agent-image-chip" key={img.key} title={img.name || "Image"}>
@@ -1837,13 +1858,16 @@ export default function AgentView({
       {attached.map((a) => {
         const t = a.kind === "thread" ? threads.find((x) => x.id === a.threadId) : null;
         if (a.kind === "thread" && !t) return null;
+        if (a.kind === "looking")
+          return <Chip key={a.key} kind="looking" label={a.label} title={`${a.title} Click to see what goes.`} on={a.key === peekKey} onClick={showSent(a)} onRemove={() => onDetach(a.key)} />;
         return (
           <Chip
             key={a.key}
             kind={a.kind === "lines" ? "code" : a.kind === "thread" ? "comment" : a.kind === "note" ? "note" : "file"}
             path={t ? t.file : a.file}
             lines={t ? span(t.startLine, t.endLine) : a.kind === "lines" || a.kind === "note" ? span(a.start, a.end) : ""}
-            onClick={() => onJump(a)}
+            on={a.key === peekKey}
+            onClick={showSent(a)}
             onRemove={() => onDetach(a.key)}
           />
         );
@@ -1860,6 +1884,24 @@ export default function AgentView({
       )}
       {(command || shell) && <span className="agent-attached-held">Kept for your next message</span>}
     </div>
+    {peeked && (
+      <div className="agent-peek">
+        <div className="agent-peek-head">
+          <span>{peeked.kind === "looking" ? "Goes with your message, read again as it is sent" : "Goes with your message"}</span>
+          <span className="spacer" />
+          {peeked.kind !== "looking" && (
+            <button className="link" onClick={() => onJump(peeked)}>
+              Go to it
+            </button>
+          )}
+          <button className="ghost" onClick={() => setPeekKey(null)} title="Close">
+            <IconX size={11} />
+          </button>
+        </div>
+        <pre className="agent-sent-raw">{contextPart(peeked, threads, true)}</pre>
+      </div>
+    )}
+    </>
   );
   const commandNote = command && !suggestions.length ? (
     <div className="composer-command" title={command.description}>
@@ -2223,7 +2265,7 @@ export default function AgentView({
   const worktree = session?.cwd?.startsWith(root + "/.dv/worktrees/") ? session.cwd.slice(root.length + 1) + "/" : "";
   const review = useMemo(() => onReview && ((p) => onReview(worktree + p)), [onReview, worktree]);
   const inWorktree = (e) => {
-    const a = worktree && e.target.closest?.("a.path-link");
+    const a = worktree ? e.target.closest?.("a.path-link") : null;
     if (!a?.dataset.path || !onOpenFile) return;
     e.preventDefault();
     e.stopPropagation();
@@ -2269,9 +2311,9 @@ export default function AgentView({
             menu={sessionMenu}
           />
         )
-      ) : id && (
+      ) : (id || onHide) && (
         // What the session is and where it runs, its card in the list says; this
-        // is what to do in it.
+        // is what to do in it. Ask's has its close before any question.
         <header className="agent-head">
           {peekItem ? (
             <PeekTitle
@@ -2316,14 +2358,21 @@ export default function AgentView({
           {live?.cost > 0 && <span className="dim agent-cost">${live.cost.toFixed(2)}</span>}
           {docked && (
             <>
-              {onEndAsk && (
+              {id && onEndAsk && (
                 <button className="ghost" onClick={() => onEndAsk(busy)} title="New conversation: this one ends, and the next question starts afresh">
                   <IconPlus size={13} />
                 </button>
               )}
-              <button className="ghost" onClick={onAskToAgent} title="Open in the Agent view, as a session in the list">
-                <IconOpenOut size={13} />
-              </button>
+              {id && (
+                <button className="ghost" onClick={onAskToAgent} title="Open in the Agent view, as a session in the list">
+                  <IconOpenOut size={13} />
+                </button>
+              )}
+              {onHide && (
+                <button className="ghost" onClick={onHide} title="Close Ask (Esc); the conversation stays for next time">
+                  <IconX size={13} />
+                </button>
+              )}
             </>
           )}
           {/* As on its card: what closing does depends on what runs it, and says so. */}
@@ -2400,7 +2449,11 @@ export default function AgentView({
           )}
           {docked && !items.length && !incoming.length && !(id && !live && !lost) && (
             <div className="agent-ask-empty">
-              Ask about the code you are reading: pick some lines, or a file, and use <IconAsk size={12} /> beside Send. Or ask here.
+              {empty ?? (
+                <>
+                  Ask about what you are looking at: it goes with your question, the lines on screen and what you selected with it. Lines or a file picked with <IconAsk size={12} /> beside Send go too.
+                </>
+              )}
             </div>
           )}
           {items.map((it) => (
@@ -3261,6 +3314,8 @@ function Refs({ refs, raw, onOpenFile }) {
             kind={r.kind}
             path={r.path}
             lines={r.lines}
+            label={r.label}
+            title={r.kind === "looking" ? "What you were looking at, as it went with the message" : undefined}
             on={i === shown}
             // Only a file's name went, so there is nothing to show but the file.
             onClick={r.kind === "file" ? onOpenFile && (() => onOpenFile(r.path)) : toggle(i)}
@@ -4520,7 +4575,16 @@ function EditCard({ item, session, view, contextLines, wrap, threads, onAttach, 
           {e.adds > 0 && <span className="add">+{e.adds}</span>}
           {e.dels > 0 && <span className="del">-{e.dels}</span>}
         </span>
-        {previewable && <PreviewToggle kind={kind} on={preview} onChange={setPreview} />}
+        {previewable && (
+          <PreviewToggle
+            kind={kind}
+            on={preview && !collapsed}
+            onChange={(on) => {
+              setPreview(on);
+              if (on) setOwn(false);
+            }}
+          />
+        )}
         {e.inRepo && onReview && (
           <button className="view-file" onClick={() => onReview(e.path)} title="Review it in Diff, with the rest of what is uncommitted">
             <IconSplit size={12} />
@@ -4822,7 +4886,6 @@ const roleTitle = (b) =>
 export function SessionList({
   sessions,
   available,
-  usage,
   asking,
   unseen,
   elsewhere,
@@ -5093,78 +5156,8 @@ export function SessionList({
             {sessions.length} session{sessions.length === 1 ? "" : "s"}
           </span>
         </span>
-        <PlanUsage usage={usage} />
       </div>
     </>
   );
 }
 
-// PlanUsage is how much of each signed-in plan's limits is spent, one row a
-// plan; nothing while no plan reports its limits.
-export function PlanUsage({ usage }) {
-  const plans = (usage || []).filter((u) => u.limits);
-  const slots = 2 + Math.max(0, ...plans.map((u) => slotsOf(u.limits).extra.length));
-  const ref = useRef(null);
-  // Too wide for its foot even with the bars at their least, it drops them.
-  useLayoutEffect(() => {
-    const el = ref.current;
-    const foot = el?.parentElement;
-    if (!foot) return;
-    const fit = () => {
-      delete el.dataset.tight;
-      const cs = getComputedStyle(foot);
-      const room = foot.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-      if (el.getBoundingClientRect().width > room) el.dataset.tight = "";
-    };
-    fit();
-    const ro = new ResizeObserver(fit);
-    ro.observe(foot);
-    return () => ro.disconnect();
-  }, [usage]);
-  if (!plans.length) return null;
-  return (
-    <span className="plan-usage" ref={ref} style={{ "--slots": slots }}>
-      {plans.map((u) => {
-        const { first, extra } = slotsOf(u.limits);
-        return (
-          <span key={u.agent} className="plan-usage-row">
-            {plans.length > 1 || u.agent ? <AgentIcon agent={u.agent} size={12} /> : <span />}
-            <PlanLimit agent={u.agent} limit={first} minutes={first?.model ? 7 * 24 * 60 : 5 * 60} keep />
-            <PlanLimit agent={u.agent} limit={u.limits.week} minutes={7 * 24 * 60} keep />
-            {extra.map((l) => (
-              <PlanLimit key={l.model} agent={u.agent} limit={l} minutes={7 * 24 * 60} />
-            ))}
-          </span>
-        );
-      })}
-    </span>
-  );
-}
-
-// slotsOf lays a plan's limits in the foot's columns: the five-hour one, else
-// a model's own limit in its place, then the week, then any other model's.
-function slotsOf(limits) {
-  const extra = [...(limits.models || [])];
-  const first = limits.session || extra.shift();
-  return { first, extra };
-}
-
-// PlanLimit is how much of one of a plan's usage limits is spent. keep holds
-// its place, so a plan without it lines up with those that have it.
-function PlanLimit({ agent, limit, minutes, keep }) {
-  if (!limit) return keep ? <span className="plan-limit-gap" /> : null;
-  let [label, of] = limitWindow(limit, minutes);
-  if (limit.model) [label, of] = [limit.model, `${limit.model}, ${of.toLowerCase()}`];
-  const pct = Math.min(100, limit.percent);
-  const when = limit.resetsAt && resetsWhen(limit.resetsAt);
-  const plan = `the ${agentName(agent)} plan's`;
-  const whose = limit.model ? `its own limit, apart from ${plan}` : `${plan} usage`;
-  return (
-    <span className={cx("plan-limit", pct >= 90 ? "high" : pct >= 75 && "warn")} title={`${of}: ${Math.round(limit.percent)}% of ${whose}${when ? `, resets ${when}` : ""}`}>
-      {/* Elements, not bare text: with the bar hidden, text would run together. */}
-      <span>{label}</span>
-      <Bar pct={pct} />
-      <span>{Math.round(limit.percent)}%</span>
-    </span>
-  );
-}

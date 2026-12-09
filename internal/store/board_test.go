@@ -71,6 +71,26 @@ func TestTheBoardStampsAStagesStart(t *testing.T) {
 	}
 }
 
+// TestReadyIsStampedWhenHandedOver: the clock of waiting on the reader starts
+// when the work is handed over, not again while it stays ready.
+func TestReadyIsStampedWhenHandedOver(t *testing.T) {
+	b, _ := OpenBoard(t.TempDir(), "", "r")
+	tk, _ := b.Add(Ticket{Title: "One", Stage: "plan"})
+	if !tk.ReadyAt.IsZero() {
+		t.Fatalf("filed: %v", tk.ReadyAt)
+	}
+	b.Update(tk.ID, func(x *Ticket) error { x.Ready = true; return nil })
+	ready, _ := b.Get(tk.ID)
+	if time.Since(ready.ReadyAt) > time.Minute {
+		t.Fatalf("handed over: %v", ready.ReadyAt)
+	}
+	b.Update(tk.ID, func(x *Ticket) error { x.ReadyAt = x.ReadyAt.Add(-time.Hour); x.Status = "still"; return nil })
+	still, _ := b.Get(tk.ID)
+	if time.Since(still.ReadyAt) < 59*time.Minute {
+		t.Fatal("a change while ready restarted its clock")
+	}
+}
+
 func TestLabelsTakeTheBoardsSpelling(t *testing.T) {
 	b, _ := OpenBoard(t.TempDir(), "", "r")
 	first, _ := b.Add(Ticket{Title: "One", Labels: []string{"UI"}})

@@ -1087,7 +1087,7 @@ export function SettingsOverlay({
     ...(terminal ? [["terminal", "Terminal", IconShell, "Copying and typing"]] : []),
     ...(ask ? [["ask", "Ask", IconAsk, "The Ask panel's prompts"]] : []),
     ...(actions ? [["actions", "Actions", IconBolt, "Commands and prompts to run"]] : []),
-    ...(board ? [["board", "Board", IconCheck, "Low-risk merging, agent reviews"]] : []),
+    ...(board ? [["board", "Board", IconCheck, "Agent reviews, archiving"]] : []),
     ["server", "Server", IconServer, update ? `dv v${update.latest} is out` : "Version and restart"],
     ["monitor", "Monitor", IconGauge, trouble ? troubleTitle[trouble] : "This computer, and dv's logs"],
   ];

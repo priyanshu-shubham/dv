@@ -75,7 +75,6 @@ type Server struct {
 	repo   *gitx.Repo
 	store  *store.Store
 	viewed *store.Viewed
-	notes  *store.Notes
 	prefs  *store.Prefs // the repository's
 	user   *store.Prefs // shared by every Server in the process
 	index  *symindex.Index
@@ -125,10 +124,7 @@ func Open(dir string, user *store.Prefs, notices *notify.Folder) (*Server, error
 	if err != nil {
 		return nil, err
 	}
-	notes, err := store.OpenNotes(repo.Root, repo.CommonDir)
-	if err != nil {
-		return nil, err
-	}
+	store.RemoveNotes(repo.Root, repo.CommonDir)
 	sessions, err := store.OpenSessions(repo.Root)
 	if err != nil {
 		return nil, err
@@ -147,7 +143,7 @@ func Open(dir string, user *store.Prefs, notices *notify.Folder) (*Server, error
 	ix := symindex.New(repo.Root, repo) // built once a page wants it
 	broker := permit.New(repo.Root)
 	s := &Server{
-		repo: repo, store: st, viewed: vw, notes: notes, prefs: prefs, user: user, index: ix,
+		repo: repo, store: st, viewed: vw, prefs: prefs, user: user, index: ix,
 		permit: broker, agent: agent.New(repo.Root, broker, sessions), saved: sessions, notices: notices,
 		terms: term.New(repo.Root), stopNotices: func() {}, board: board, stopBoard: func() {},
 	}
@@ -165,7 +161,13 @@ func Open(dir string, user *store.Prefs, notices *notify.Folder) (*Server, error
 		}
 	}
 	s.agent.Suggests = PromptSuggestions(user)
-	s.agent.Instructions = AgentInstructions(user, repo.IsGit())
+	general := AgentInstructions(user, repo.IsGit())
+	s.agent.Instructions = func(id string) string {
+		if note := s.chatNote(id); note != "" {
+			return general() + "\n\n" + note
+		}
+		return general()
+	}
 	s.agent.CloseIdle = CloseIdleAfter(user)
 	s.agent.Unasked = UnaskedEdits(user)
 	s.agent.AutoTitles = AutoTitles(user)
@@ -317,17 +319,16 @@ func (s *Server) Handler(base string) http.Handler {
 	mux.HandleFunc("PATCH /api/threads/{id}/comments/{cid}", s.handleEditComment)
 	mux.HandleFunc("DELETE /api/threads/{id}/comments/{cid}", s.handleDeleteComment)
 
-	mux.HandleFunc("GET /api/notes", Guarded(s.handleNotes))
-	mux.HandleFunc("POST /api/notes", Guarded(s.handleAddNote))
-	mux.HandleFunc("PATCH /api/notes/{id}", Guarded(s.handlePatchNote))
-	mux.HandleFunc("DELETE /api/notes/{id}", Guarded(s.handleDeleteNote))
-
 	mux.HandleFunc("GET /api/board", Guarded(s.handleBoard))
 	mux.HandleFunc("POST /api/board", Guarded(s.handleAddTicket))
+	mux.HandleFunc("GET /api/board/prompts", Guarded(s.handlePrompts))
 	mux.HandleFunc("GET /api/board/{id}", Guarded(s.handleTicket))
 	mux.HandleFunc("PATCH /api/board/{id}", Guarded(s.handlePatchTicket))
 	mux.HandleFunc("DELETE /api/board/{id}", Guarded(s.handleDeleteTicket))
 	mux.HandleFunc("POST /api/board/{id}/move", Guarded(s.handleMoveTicket))
+	mux.HandleFunc("POST /api/board/{id}/start-over", Guarded(s.handleStartOver))
+	mux.HandleFunc("POST /api/board/{id}/chats", Guarded(s.handleOpenChat))
+	mux.HandleFunc("DELETE /api/board/{id}/chats/{sid}", Guarded(s.handleRemoveChat))
 	mux.HandleFunc("POST /api/board/{id}/round", Guarded(s.handleRunRound))
 	mux.HandleFunc("POST /api/board/{id}/comments", Guarded(s.handleCommentTicket))
 	mux.HandleFunc("POST /api/board/{id}/comments/{cid}", Guarded(s.handleCommentReply))

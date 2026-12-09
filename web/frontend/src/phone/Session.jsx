@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { cx, openSettings } from "../util.js";
 import { say } from "../Notices.jsx";
-import { Pad } from "../Notes.jsx";
+import { Pad } from "../Pad.jsx";
 import { Icon } from "./icons.jsx";
 import { Choice, Menu, Row, Sheet } from "./Sheet.jsx";
 

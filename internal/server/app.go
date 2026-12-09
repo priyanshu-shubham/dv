@@ -233,7 +233,9 @@ func HandleWorker(w http.ResponseWriter, r *http.Request) {
 // login Cloudflare Access may have let lapse by the time a phone is woken,
 // which leaves Android's own generic icon in their place.
 var worker = sync.OnceValue(func() []byte {
-	png := func(name string) string { return "data:image/png;base64," + base64.StdEncoding.EncodeToString(icons()[name]) }
+	png := func(name string) string {
+		return "data:image/png;base64," + base64.StdEncoding.EncodeToString(icons()[name])
+	}
 	return fmt.Appendf(nil, "const ICON = %q;\nconst BADGE = %q;\n\n%s", png("192.png"), png("badge.png"), serviceWorker)
 })
 

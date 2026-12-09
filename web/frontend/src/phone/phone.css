@@ -1364,47 +1364,6 @@ html.phone .thread-slot {
   padding: 0 8px;
 }
 
-/* A note takes the whole screen. */
-html.phone .backdrop:has(> .note-view) {
-  padding: 0;
-}
-
-html.phone .modal.note-view,
-html.phone .modal.note-view.writing {
-  width: 100%;
-  height: 100%;
-  max-height: none;
-  border-radius: 0;
-}
-
-html.phone .note-view-body {
-  padding: 20px 18px 28px;
-}
-
-html.phone .note-form-top {
-  padding: 18px 18px 0;
-}
-
-html.phone .note-form .note-body-input {
-  padding: 14px 18px 20px;
-}
-
-html.phone .note-form .composer-error {
-  padding: 0 18px 10px;
-}
-
-html.phone .note-form-foot .hint {
-  display: none;
-}
-
-/* Room for a finger, without moving the title off its line. */
-html.phone .note-status,
-html.phone .note-priority {
-  width: 28px;
-  height: 28px;
-  margin: -4px -3px;
-}
-
 /* A line held is picked (phone/Pick.jsx), not the browser's selection. */
 html.phone .diff .cell {
   -webkit-user-select: none;
@@ -1705,62 +1664,18 @@ html.phone .agent-ask .prompt-card {
   border-radius: 12px;
 }
 
-/* ---- The Comments tab: the page's comments panel, the whole tab ---- */
+/* ---- The Comments tab: the review's comments, the whole tab ---- */
 
-html.phone .p-comments .comments-panel {
-  position: static;
+html.phone .p-comments .comments {
   display: flex;
+  flex: 1;
   flex-direction: column;
-  flex: 1;
-  width: 100%;
   min-height: 0;
-  border: 0;
-  box-shadow: none;
+  padding-top: 8px;
   background: var(--bg);
-  animation: none;
 }
 
-/* The tab bar is the way out, and where comments are kept is the desktop's to say. */
-html.phone .p-comments .side-resize,
-html.phone .p-comments .sidebar-modes > .ghost,
-html.phone .p-comments .sidebar-foot {
-  display: none;
-}
-
-html.phone .p-comments .sidebar-modes {
-  padding: 8px 16px;
-}
-
-html.phone .p-comments .sidebar-modes > .seg {
-  flex: 1;
-  gap: 0;
-  padding: 0;
-  overflow: hidden;
-  border: 1px solid var(--border-strong);
-  border-radius: 20px;
-  background: none;
-}
-
-html.phone .p-comments .sidebar-modes > .seg > button {
-  flex: 1;
-  justify-content: center;
-  height: 40px;
-  border-radius: 0;
-  color: var(--fg);
-  font-size: 14px;
-}
-
-html.phone .p-comments .sidebar-modes > .seg > button + button {
-  border-left: 1px solid var(--border-strong);
-}
-
-html.phone .p-comments .sidebar-modes > .seg > button.on {
-  background: var(--m-tonal);
-  color: var(--m-on-tonal);
-}
-
-html.phone .p-comments .comment-list,
-html.phone .p-comments .notes {
+html.phone .p-comments .comment-list {
   flex: 1;
   min-height: 0;
   padding-bottom: 24px;
@@ -1779,7 +1694,6 @@ html.phone .p-comments .notes {
   flex-direction: column;
 }
 
-html.phone .p-comments .pad,
 html.phone .p-pad-sheet .pad {
   margin: 4px 12px 12px;
   padding: 14px 16px;
