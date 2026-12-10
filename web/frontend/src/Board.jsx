@@ -5148,6 +5148,7 @@ export function Foot({ t, remote, drives, models, onMove, act, codePending, onSe
   };
   let hint = "";
   let buttons = [];
+  let approveNow = () => onMove(t.id, "merged");
   if (t.nothing && t.stage !== "merged") {
     buttons = [
       <button key="dispute" className="btn" disabled={!!busy} title="Tell the agent what's still to do; it carries on" onClick={() => setDisputing(true)}>
@@ -5236,8 +5237,18 @@ export function Foot({ t, remote, drives, models, onMove, act, codePending, onSe
       };
       // A slice merges into its parent's branch, with no pull request of its own.
       const opening = remote && !t.pr && !t.slice;
-      const approve = t.slice ? `Approve: merge into ${t.parent}` : opening ? "Approve: open it, merge when CI passes" : "Approve, merge when CI passes";
-      const approving = t.slice ? "Merging…" : opening ? "Opening the pull request…" : "Approving…";
+      // Approving over failed CI would send the builder to fix it; failed for
+      // reasons of its own, a lost runner say, it only needs running again.
+      const rerun = !!t.pr && t.ci === "failing";
+      const approve = t.slice
+        ? `Approve: merge into ${t.parent}`
+        : opening
+          ? "Approve: open it, merge when CI passes"
+          : rerun
+            ? "Re-run CI, merge when it passes"
+            : "Approve, merge when CI passes";
+      const approving = t.slice ? "Merging…" : opening ? "Opening the pull request…" : rerun ? "Re-running CI…" : "Approving…";
+      if (rerun) approveNow = () => act(api.rerunCI(t.id, true));
       // Nothing is published until you say so: open it for others to see, or approve and it opens on the way to merging.
       buttons = [
         back("build"),
@@ -5261,7 +5272,7 @@ export function Foot({ t, remote, drives, models, onMove, act, codePending, onSe
               if (unsent && !confirm(`${unsent} comment${unsent === 1 ? " hasn't" : "s haven't"} been sent to the builder. Approve anyway?`)) return;
               // Its follow-ups are decided before it goes, or they go with it into the archive.
               if (t.suggestions?.length) return setDeciding(true);
-              run("merged", () => onMove(t.id, "merged"));
+              run("merged", approveNow);
             }}
           >
             {working("merged", approve, approving)}
@@ -5313,7 +5324,7 @@ export function Foot({ t, remote, drives, models, onMove, act, codePending, onSe
                 (async () => {
                   if (file) for (const s of t.suggestions) await api.suggestion(t.id, s.id, file.has(s.id));
                 })(),
-              ).then(() => onMove(t.id, "merged")),
+              ).then(approveNow),
             );
           }}
         />

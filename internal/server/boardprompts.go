@@ -538,7 +538,9 @@ func ciFixPrompt(pr int, url string) string {
 
 If the branch caused it, fix it, run the tests, commit, and run `+"`dv ticket ready`"+`. A reviewer checks the fix; if it finds nothing, the reader's approval stands and it merges once CI passes.
 
-If the failure isn't the branch's - a flaky test it doesn't touch, an outage - change no code: say what you found with `+"`dv ticket status \"...\"`"+` and run `+"`dv ticket ready`"+`. The reader then decides.
+If the failure isn't the branch's and running it again could pass - a runner lost or preempted, an outage, a flaky test the branch doesn't touch - change no code and run `+"`dv ticket rerun \"what you found\"`"+`. It re-runs the failed jobs and the reader's approval stands; should they fail again, it comes back to you or the reader.
+
+If it isn't the branch's but a re-run won't help - the trunk fails the same way, the workflow itself is broken - change no code: say what you found with `+"`dv ticket status \"...\"`"+` and run `+"`dv ticket ready`"+`. The reader then decides.
 `, pr, url)
 }
 

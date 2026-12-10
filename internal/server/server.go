@@ -334,6 +334,7 @@ func (s *Server) Handler(base string) http.Handler {
 	mux.HandleFunc("POST /api/board/{id}/comments/{cid}", Guarded(s.handleCommentReply))
 	mux.HandleFunc("POST /api/board/{id}/code-comments", Guarded(s.handleCodeComments))
 	mux.HandleFunc("POST /api/board/{id}/publish", Guarded(s.handlePublish))
+	mux.HandleFunc("POST /api/board/{id}/rerun", Guarded(s.handleRerunCI))
 	mux.HandleFunc("POST /api/board/{id}/guide", Guarded(s.handleAskGuide))
 	mux.HandleFunc("POST /api/board/{id}/suggestions/{sid}", Guarded(s.handleSuggestion))
 	mux.HandleFunc("PATCH /api/board/{id}/suggestions/{sid}", Guarded(s.handleEditSuggestion))

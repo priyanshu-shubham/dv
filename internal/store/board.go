@@ -113,6 +113,9 @@ type Ticket struct {
 	// the attempts since the reader approved.
 	FixingCI bool `json:"fixingCI,omitempty"`
 	CIFixes  int  `json:"ciFixes,omitempty"`
+	// RerunAt is when failed CI was last re-run as it stood: GitHub reports
+	// the old failure for a moment after.
+	RerunAt time.Time `json:"rerunAt,omitzero"`
 	// Nothing is an agent finding the ticket needs no change, for the reader
 	// to close it on or not; kept once closed, as why it merged without one.
 	Nothing *Nothing `json:"nothing,omitempty"`

@@ -698,6 +698,75 @@ func TestFailedCIOnAnApprovedBranchGoesToItsBuilder(t *testing.T) {
 	}
 }
 
+// TestFailedCINotTheBranchsIsRerun: the builder re-runs it with the approval
+// standing, the failure it replaced isn't taken for a new one, and the reader
+// re-runs it as they approve.
+func TestFailedCINotTheBranchsIsRerun(t *testing.T) {
+	r := newTrunkRepo(t)
+	reruns := fakeGH(t, `{"number":7,"state":"OPEN","statusCheckRollup":[{"status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/o/r/actions/runs/41/job/1"}]}`)
+	s := r.s
+	tk := r.ticketOn("feature", "review", "feature.txt", "new\n")
+	head := s.headOf(tk)
+	s.board.Update(tk.ID, func(x *store.Ticket) error {
+		x.Merging, x.PR, x.HandedAt = true, 7, head
+		x.Sessions = map[string]string{roleBuilder: builderID}
+		return nil
+	})
+	s.followPRs()
+	if got, _ := s.board.Get(tk.ID); !got.FixingCI {
+		t.Fatalf("CI failed on an approved branch: %+v", got)
+	}
+
+	if _, err := s.report(tk.ID, agentReport{Role: roleBuilder, Verb: "rerun"}); err == nil {
+		t.Fatal("re-ran with no reason given")
+	}
+	if _, err := s.report(tk.ID, agentReport{Role: roleBuilder, Verb: "rerun", Args: []string{"the runner was preempted"}}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.board.Get(tk.ID)
+	if got.Stage != "review" || !got.Merging || got.FixingCI || got.CIFixes != 1 {
+		t.Fatalf("after the builder's re-run: %+v", got)
+	}
+	if b, _ := os.ReadFile(reruns); string(b) != "41 --failed\n" {
+		t.Fatalf("re-ran %q", b)
+	}
+	s.followPRs()
+	if got, _ := s.board.Get(tk.ID); !got.Merging || got.FixingCI || got.CIFixes != 1 {
+		t.Fatalf("the failure a re-run replaced was taken for a new one: %+v", got)
+	}
+
+	// Its approval lapsed, the reader re-runs it as they approve.
+	s.board.Update(tk.ID, func(x *store.Ticket) error { x.Merging, x.RerunAt = false, time.Time{}; return nil })
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/api/board/"+tk.ID+"/rerun", strings.NewReader(`{"approve":true}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Host = "127.0.0.1"
+	s.Handler("").ServeHTTP(rec, req)
+	if got, _ := s.board.Get(tk.ID); rec.Code != 200 || !got.Merging || got.CIFixes != 0 {
+		t.Fatalf("the reader's re-run: %d %s %+v", rec.Code, rec.Body, got)
+	}
+	if b, _ := os.ReadFile(reruns); strings.Count(string(b), "41") != 2 {
+		t.Fatalf("re-ran %q", b)
+	}
+}
+
+// TestUpNextIsTheInboxOnes: a ticket keeps its Up next place out of the
+// Inbox, but only those still in it are up next.
+func TestUpNextIsTheInboxOnes(t *testing.T) {
+	s := boardServer(t)
+	a, _ := s.board.Add(store.Ticket{Title: "a"})
+	b, _ := s.board.Add(store.Ticket{Title: "b"})
+	c, _ := s.board.Add(store.Ticket{Title: "c"})
+	s.board.Update(b.ID, func(x *store.Ticket) error { x.Stage = "plan"; return nil })
+	ids, _ := json.Marshal([]string{c.ID, b.ID, "GONE-1", a.ID})
+	if err := s.prefs.Set(upNextPref, ids, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.upNext(); !slices.Equal(got, []string{c.ID, a.ID}) {
+		t.Fatalf("up next %v", got)
+	}
+}
+
 func TestReviewRoundGoesBackAndForthUntilEveryFindingHolds(t *testing.T) {
 	s := boardServer(t)
 	tk, _ := s.board.Add(store.Ticket{Title: "Pin the exit code"})
@@ -1708,20 +1777,23 @@ type trunkRepo struct {
 }
 
 // fakeGH puts a gh first on the PATH that opens pull request 7, shows it as
-// view (JSON, as `gh pr view` prints it) and refuses anything else. Shell
-// builtins only: onlyGit's PATH has git alone.
-func fakeGH(t *testing.T, view ...string) {
+// view (JSON, as `gh pr view` prints it), notes the runs it re-runs in the
+// file it returns, and refuses anything else. Shell builtins only: onlyGit's
+// PATH has git alone.
+func fakeGH(t *testing.T, view ...string) string {
 	t.Helper()
 	dir := t.TempDir()
 	shown := `{"number":7,"state":"OPEN"}`
 	if len(view) > 0 {
 		shown = view[0]
 	}
-	script := "#!/bin/sh\ncase \"$1 $2\" in\n\"pr create\") while read -r _; do :; done; echo https://github.com/o/r/pull/7 ;;\n\"pr view\") echo '" + shown + "' ;;\n*) echo \"unexpected gh $*\" >&2; exit 1 ;;\nesac\n"
+	reruns := filepath.Join(dir, "reruns")
+	script := "#!/bin/sh\ncase \"$1 $2\" in\n\"pr create\") while read -r _; do :; done; echo https://github.com/o/r/pull/7 ;;\n\"pr view\") echo '" + shown + "' ;;\n\"run rerun\") echo \"$3 $4\" >> '" + reruns + "' ;;\n*) echo \"unexpected gh $*\" >&2; exit 1 ;;\nesac\n"
 	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return reruns
 }
 
 func newTrunkRepo(t *testing.T) *trunkRepo {

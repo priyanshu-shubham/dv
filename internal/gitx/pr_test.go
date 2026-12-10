@@ -39,6 +39,20 @@ func TestParsePR(t *testing.T) {
 	}
 }
 
+func TestFailedRuns(t *testing.T) {
+	out := `{"statusCheckRollup":[
+	  {"conclusion":"FAILURE","detailsUrl":"https://github.com/o/r/actions/runs/11/job/1"},
+	  {"conclusion":"CANCELLED","detailsUrl":"https://github.com/o/r/actions/runs/11/job/2"},
+	  {"conclusion":"SUCCESS","detailsUrl":"https://github.com/o/r/actions/runs/12/job/3"},
+	  {"conclusion":"TIMED_OUT","detailsUrl":"https://github.com/o/r/actions/runs/13/job/4"},
+	  {"conclusion":"FAILURE","detailsUrl":"https://ci.example.com/build/5"},
+	  {"state":"FAILURE","targetUrl":"https://ci.example.com/build/6"}]}`
+	got, err := failedRuns([]byte(out))
+	if err != nil || !slices.Equal(got, []string{"11", "13"}) {
+		t.Errorf("%v %v, want each failed Actions run once", got, err)
+	}
+}
+
 // A trunk here that has moved on - even past the branch, as merging it in
 // locally does - changes neither what a pull request holds nor the branch's
 // diff once its pull request is known.

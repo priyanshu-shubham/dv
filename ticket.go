@@ -26,8 +26,10 @@ Any session, for the board of the repository it works in:
 
   file "title" [--label L] [--after ID]
                                      files a ticket into the Inbox; its request comes on stdin
-  list [--stage S] [--label L] [--all] [--full]
-                                     lists open tickets: ID, stage, title, labels, what they wait for
+  list [--stage S] [--label L] [--all] [--full] [--up-next]
+                                     lists open tickets: ID, stage, title, labels, what they wait for.
+                                     The Inbox leads with Up next, the reader's picks to start next,
+                                     in order; --up-next lists only those
   update ID [--title T] [--request] [--label L] [--unlabel L]
             [--after ID] [--not-after ID] [--priority P]
                                      changes a ticket; --request reads its new request from stdin.
@@ -53,6 +55,8 @@ ticket and role dv started the session for.
   title "..."                        renames the ticket (scoper and planner)
   ready ["one line"]                 hands the stage's work on
   nothing "why"                      tells the reader the ticket needs no change, with the evidence
+  rerun "why"                        the builder re-runs failed CI the branch didn't break; the
+                                     reader's approval stands
   split [--after ID] "title"         files a sub-ticket; its ticket comes on stdin
   suggest "title" [--label L]        offers the reader a follow-up; its request comes on stdin.
                                      --label gives its labels in place of the ticket's
@@ -83,7 +87,7 @@ var verbFlags = map[string][]string{
 	"answer":  {"source", "for"},
 	"show":    {"for"},
 	"write":   {"for"},
-	"list":    {"stage", "label", "all", "full"},
+	"list":    {"stage", "label", "all", "full", "up-next"},
 	"update":  {"title", "request", "label", "unlabel", "after", "not-after", "priority"},
 }
 
@@ -112,7 +116,7 @@ func (w words) ids() []string {
 type ticketFlags struct {
 	after, notAfter, labels, unlabels, stages words
 	title, priority                           *string
-	request, all, full                        *bool
+	request, all, full, upNext                *bool
 }
 
 func ticket(args []string, stdin io.Reader) error {
@@ -129,6 +133,7 @@ func ticket(args []string, stdin io.Reader) error {
 	f.request = fl.Bool("request", false, "update: its new request, from stdin")
 	f.all = fl.Bool("all", false, "list: merged and archived tickets too")
 	f.full = fl.Bool("full", false, "list: each ticket's request too")
+	f.upNext = fl.Bool("up-next", false, "list: only the Inbox tickets lined up in Up next")
 	source := fl.String("source", "", `answer: what approved thing the answer follows from, or "you"`)
 	part := fl.String("for", "", "the scoper's sub-ticket or the planner's slice to act on, in place of its own ticket")
 	if err := fl.Parse(args); err != nil {
@@ -288,10 +293,22 @@ type boardTicket struct {
 	Archived, Ready, Asking, Split, Proposed    bool
 }
 
-func boardTickets(srv store.Server) ([]boardTicket, error) {
-	var out struct{ Tickets []boardTicket }
+// boardView is the board as the page reads it; UpNext is the Inbox tickets
+// the reader lined up, in order.
+type boardView struct {
+	Tickets []boardTicket
+	UpNext  []string
+}
+
+func readBoard(srv store.Server) (boardView, error) {
+	var out boardView
 	err := call(srv, http.MethodGet, "/api/board", nil, &out, time.Minute)
-	return out.Tickets, err
+	return out, err
+}
+
+func boardTickets(srv store.Server) ([]boardTicket, error) {
+	b, err := readBoard(srv)
+	return b.Tickets, err
 }
 
 func listTickets(root string, args []string, f ticketFlags) error {
@@ -307,18 +324,27 @@ func listTickets(root string, args []string, f ticketFlags) error {
 	if err != nil {
 		return err
 	}
-	tickets, err := boardTickets(srv)
+	board, err := readBoard(srv)
 	if err != nil {
 		return err
 	}
+	tickets := board.Tickets
 	proposals := map[string]int{}
 	for _, t := range tickets {
 		if t.Proposed {
 			proposals[t.Parent]++
 		}
 	}
+	// Up next counts from 1, as the page numbers it.
+	upNext := map[string]int{}
+	for i, id := range board.UpNext {
+		upNext[id] = i + 1
+	}
 	tickets = slices.DeleteFunc(tickets, func(t boardTicket) bool {
 		if len(f.stages) > 0 && !slices.Contains(f.stages, t.Stage) {
+			return true
+		}
+		if *f.upNext && upNext[t.ID] == 0 {
 			return true
 		}
 		// Merged ones are left out unless asked for by stage; a proposed part
@@ -330,8 +356,15 @@ func listTickets(root string, args []string, f ticketFlags) error {
 			return !slices.ContainsFunc(t.Labels, func(h string) bool { return strings.EqualFold(h, l) })
 		})
 	})
+	// The Inbox leads with Up next, in the reader's order.
+	rank := func(t boardTicket) int {
+		if n := upNext[t.ID]; n > 0 {
+			return n
+		}
+		return len(upNext) + 1
+	}
 	slices.SortStableFunc(tickets, func(a, b boardTicket) int {
-		return slices.Index(store.Stages, a.Stage) - slices.Index(store.Stages, b.Stage)
+		return cmp.Or(slices.Index(store.Stages, a.Stage)-slices.Index(store.Stages, b.Stage), rank(a)-rank(b))
 	})
 	if len(tickets) == 0 {
 		fmt.Println("No tickets match.")
@@ -339,7 +372,7 @@ func listTickets(root string, args []string, f ticketFlags) error {
 	}
 	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	for _, t := range tickets {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", t.ID, t.Stage, t.Title, strings.Join(t.Labels, ", "), ticketNotes(t, proposals[t.ID]))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", t.ID, t.Stage, t.Title, strings.Join(t.Labels, ", "), ticketNotes(t, proposals[t.ID], upNext[t.ID]))
 		if *f.full && t.Request != "" {
 			tw.Flush()
 			fmt.Println("    " + strings.ReplaceAll(t.Request, "\n", "\n    "))
@@ -349,8 +382,11 @@ func listTickets(root string, args []string, f ticketFlags) error {
 	return tw.Flush()
 }
 
-func ticketNotes(t boardTicket, proposals int) string {
+func ticketNotes(t boardTicket, proposals, upNext int) string {
 	var n []string
+	if upNext > 0 {
+		n = append(n, fmt.Sprintf("up next %d", upNext))
+	}
 	if t.Priority != "" {
 		n = append(n, t.Priority)
 	}

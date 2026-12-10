@@ -347,7 +347,7 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"tickets": s.ticketViews(), "version": version, "drives": s.drivesBoard(),
 		"templates": s.reviewKinds(), "base": s.repo.DefaultBranch(), "remote": s.repo.Origin() != nil,
-		"picks": s.newTicketPicks(),
+		"picks": s.newTicketPicks(), "upNext": s.upNext(),
 	})
 }
 
@@ -2330,6 +2330,27 @@ func (s *Server) report(id string, rep agentReport) (string, error) {
 		return "Filed " + c.ID + ". Its planning starts once the reader approves the split.", nil
 	case "ready":
 		return s.ready(t, rep.Role, arg)
+	case "rerun":
+		if rep.Role != roleBuilder || !t.FixingCI || t.Stage != "build" {
+			return "", store.TicketError("only the builder re-runs CI, as it fixes a failed CI of an approved branch")
+		}
+		if arg == "" {
+			return "", store.TicketError("say why the failure isn't the branch's, with the evidence")
+		}
+		if !s.unchangedSince(t, t.ReviewedAt) {
+			return "", store.TicketError("the branch changed since it was approved: commit and `dv ticket ready` for a reviewer to check the fix; a re-run is for CI the branch didn't break")
+		}
+		n, err := s.rerunCI(t)
+		if err != nil {
+			return "", err
+		}
+		// The approval stands, as for a reviewed fix that found nothing.
+		_, err = s.board.Update(id, func(x *store.Ticket) error {
+			x.Stage, x.Status, x.Problem, x.HandedAt = "review", "Re-ran CI: "+arg, "", x.ReviewedAt
+			x.FixingCI, x.Merging = false, true
+			return nil
+		})
+		return fmt.Sprintf("Re-ran %d failed run(s). The reader's approval stands: it merges once CI passes, and should it fail again you or the reader are told. Stop here.", n), err
 	case "ask":
 		if rep.Role == rolePlanner && t.Stage == "plan" {
 			return s.askScoper(t, arg)
@@ -2738,6 +2759,57 @@ func (s *Server) headOf(t store.Ticket) string {
 		return c[0].SHA
 	}
 	return ""
+}
+
+// rerunCI re-runs a ticket's failed CI as the branch stands. Call with
+// boardMu held.
+func (s *Server) rerunCI(t store.Ticket) (int, error) {
+	if t.PR == 0 {
+		return 0, store.TicketError("it has no pull request, so no CI to re-run")
+	}
+	n, err := s.repo.RerunFailedChecks(t.PR)
+	if err != nil {
+		return 0, err
+	}
+	_, err = s.board.Update(t.ID, func(x *store.Ticket) error { x.RerunAt = time.Now(); return nil })
+	return n, err
+}
+
+// handleRerunCI is the reader re-running a ticket's failed CI; approve is
+// approving it too, to merge once the re-run passes.
+func (s *Server) handleRerunCI(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Approve bool `json:"approve"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if !s.drivesBoard() {
+		writeErr(w, http.StatusConflict, errNotDriver)
+		return
+	}
+	id := r.PathValue("id")
+	s.boardMu.Lock()
+	t, err := s.board.Get(id)
+	if err == nil && t.Stage != "review" {
+		err = store.TicketError("CI is re-run from your review")
+	}
+	if err == nil {
+		_, err = s.rerunCI(t)
+	}
+	s.boardMu.Unlock()
+	switch {
+	case err == nil && req.Approve:
+		t, err = s.moveTicket(id, "merged", "")
+	case err == nil:
+		t, err = s.board.Get(id)
+	}
+	if err != nil {
+		writeErr(w, ticketStatus(err), err)
+		return
+	}
+	writeJSON(w, http.StatusOK, t)
 }
 
 // unchangedSince is the branch still at commit, with nothing uncommitted in
@@ -3618,6 +3690,21 @@ const (
 	archiveAfterDays = 14
 )
 
+// upNextPref is the Inbox tickets the reader lined up to start next, in
+// order. The page keeps a ticket's place there after it leaves the Inbox, for
+// if it's sent back.
+const upNextPref = "board:upNext"
+
+// upNext is the Up next tickets still in the Inbox, in the reader's order.
+func (s *Server) upNext() []string {
+	var ids []string
+	json.Unmarshal(s.prefs.All()[upNextPref], &ids)
+	return slices.DeleteFunc(ids, func(id string) bool {
+		t, err := s.board.Get(id)
+		return err != nil || t.Stage != "inbox" || t.Archived
+	})
+}
+
 func (s *Server) archiveAfter() int {
 	days := archiveAfterDays
 	if raw, ok := s.prefs.All()[archiveAfterPref]; ok {
@@ -3828,8 +3915,9 @@ func (s *Server) followPRs() {
 		if err != nil {
 			continue
 		}
-		// None listed just after a push is checks not registered yet, not no CI.
-		if pr.Checks == "" && checksDue(t) {
+		// None listed just after a push is checks not registered yet, not no
+		// CI; a failure just after a re-run is the run it replaced.
+		if pr.Checks == "" && checksDue(t) || pr.Checks == "failing" && time.Since(t.RerunAt) < 2*time.Minute {
 			pr.Checks = "pending"
 		}
 		fixCI := false

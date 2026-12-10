@@ -265,6 +265,8 @@ export const api = {
     req(`/api/board/${encodeURIComponent(id)}/suggestions/${encodeURIComponent(sid)}`, { method: "PATCH", body: JSON.stringify({ labels }) }),
   // publishTicket pushes the ticket's branch and opens its pull request.
   publishTicket: (id) => req(`/api/board/${encodeURIComponent(id)}/publish`, { method: "POST", body: "{}" }),
+  // rerunCI re-runs a ticket's failed CI; approve also approves it to merge once that passes.
+  rerunCI: (id, approve) => req(`/api/board/${encodeURIComponent(id)}/rerun`, { method: "POST", body: JSON.stringify({ approve }) }),
   // askGuide has the lead reviewer of a settled round write a walkthrough of the branch.
   askGuide: (id) => req(`/api/board/${encodeURIComponent(id)}/guide`, { method: "POST", body: "{}" }),
   // codeComments: [{ file, start, end, side, quote, text }], to the builder.

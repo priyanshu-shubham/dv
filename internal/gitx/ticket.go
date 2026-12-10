@@ -1,8 +1,12 @@
 package gitx
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -171,6 +175,49 @@ func Refresh(dir, trunk string) (from, to string, clean bool, err error) {
 	}
 	clean, err = MergeIn(dir, trunk)
 	return from, to, clean, err
+}
+
+// RerunFailedChecks re-runs the failed jobs of pull request n's GitHub Actions
+// runs, returning how many runs it re-ran. Checks from elsewhere, commit
+// statuses or another CI's, can't be re-run from here.
+func (r *Repo) RerunFailedChecks(n int) (int, error) {
+	out, err := runGH(r.Root, 30*time.Second, "pr", "view", strconv.Itoa(n), "--json", "statusCheckRollup")
+	if err != nil {
+		return 0, err
+	}
+	runs, err := failedRuns(out)
+	if err != nil {
+		return 0, err
+	}
+	if len(runs) == 0 {
+		return 0, errors.New("no failed GitHub Actions run to re-run on #" + strconv.Itoa(n))
+	}
+	for _, id := range runs {
+		if _, err := runGH(r.Root, time.Minute, "run", "rerun", id, "--failed"); err != nil {
+			return 0, fmt.Errorf("re-running run %s: %w", id, err)
+		}
+	}
+	return len(runs), nil
+}
+
+// actionsRun takes the run's ID out of a check's details URL,
+// …/actions/runs/<id>/job/<job>.
+var actionsRun = regexp.MustCompile(`/actions/runs/(\d+)`)
+
+func failedRuns(out []byte) ([]string, error) {
+	var v struct {
+		StatusCheckRollup []struct{ Conclusion, DetailsURL string }
+	}
+	if err := json.Unmarshal(out, &v); err != nil {
+		return nil, err
+	}
+	var runs []string
+	for _, c := range v.StatusCheckRollup {
+		if m := actionsRun.FindStringSubmatch(c.DetailsURL); m != nil && failedCheck[c.Conclusion] && !slices.Contains(runs, m[1]) {
+			runs = append(runs, m[1])
+		}
+	}
+	return runs, nil
 }
 
 // MergePR squashes pull request n into its base.
