@@ -280,7 +280,7 @@ func (s *Server) Status() Status {
 		if a.Running == "dv" {
 			st.Sessions++
 		}
-		if a.Busy {
+		if a.Busy && !a.Waiting {
 			st.Working++
 			st.Claude = true
 		}

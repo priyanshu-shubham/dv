@@ -286,7 +286,7 @@ export default function App() {
   const { requests, sessions: activity } = useAgentEvents();
   const elsewhere = useHubActivity();
   useAppBadge(requests.length + waitingIn(elsewhere));
-  const unseen = useUnseen(activity, agent.board, elsewhere, (phoneApp ? phoneSession : mode === "agent") ? agentId : "");
+  const unseen = useUnseen(activity, agent.board, elsewhere, (phoneApp ? (phoneSession && agentId) : mode === "agent" ? agentId : mode === "board" && ticketSession) || "");
   const unseenIn = useMemo(() => new Set((elsewhere || []).filter((f) => f.sessions?.some((s) => unseen.has(s.id))).map((f) => f.slug)), [elsewhere, unseen]);
   // Sessions dv runs that are at work, here or in the hub's other folders: a restart stops them.
   const working = [activity, ...(elsewhere || []).map((f) => f.sessions)].flat().filter((s) => s?.busy && s.running === "dv").length;
@@ -3092,7 +3092,7 @@ export default function App() {
             onSettle: settleSession,
             onRename: (id, title) => api.agentRename(id, title).then(loadSessions, (e) => say("Could not rename the session", e.message)),
           }}
-          board={{ board, openId: ticketOpen, onOpen: setTicketOpen }}
+          board={{ board, openId: ticketOpen, onOpen: setTicketOpen, requests }}
           guide={guided && mode === "diff" && !phoneApp && <Guide t={guided.t} guide={guided.guide} step={guideStep} onStep={setGuideStep} />}
           terminal={{
             terms,

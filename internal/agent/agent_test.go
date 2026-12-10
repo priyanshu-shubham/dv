@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -460,12 +461,12 @@ func TestBackgroundWorkRunsUntilItsNotification(t *testing.T) {
 	}
 	tr.Feed([]byte(line(t, map[string]any{"type": "attachment", "uuid": "q1", "parentUuid": "r2",
 		"attachment": map[string]any{"type": "queued_command", "commandMode": "task-notification",
-			"prompt": "<task-notification>\n<task-id>bgA</task-id>\n<tool-use-id>t1</tool-use-id>\n<status>completed</status>\n<summary>Background command \"sleep\" completed (exit code 0)</summary>\n</task-notification>"}}) +
+			"prompt": "<task-notification>\n<task-id>bgA</task-id>\n<tool-use-id>t1</tool-use-id>\n<status>completed</status>\n<summary>Background command \"sleep 2&gt;&amp;1\" completed (exit code 0)</summary>\n</task-notification>"}}) +
 		line(t, assistant("a3", "q1", "m3", map[string]any{"type": "tool_use", "id": "t3", "name": "TaskStop", "input": map[string]any{"task_id": "bgB"}})) +
 		line(t, map[string]any{"type": "user", "uuid": "r3", "parentUuid": "a3",
 			"message":       map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": "t3", "content": "stopped"}}},
 			"toolUseResult": map[string]any{"message": "Successfully stopped task: bgB", "task_id": "bgB"}})))
-	if tk := task("t1"); tk == nil || tk.Status != "completed" || !strings.Contains(tk.Summary, "exit code 0") {
+	if tk := task("t1"); tk == nil || tk.Status != "completed" || !strings.Contains(tk.Summary, `"sleep 2>&1" completed (exit code 0)`) {
 		t.Errorf("completed task %+v", tk)
 	}
 	if tk := task("t2"); tk == nil || tk.Status != "stopped" {
@@ -1554,6 +1555,47 @@ func TestBusyUntilClaudeCodeSaysIdle(t *testing.T) {
 	}
 	if time.Since(p.lastUsed) > time.Minute {
 		t.Fatal("idle since the turn began")
+	}
+}
+
+type nopWriter struct{}
+
+func (nopWriter) Write(b []byte) (int, error) { return len(b), nil }
+func (nopWriter) Close() error                { return nil }
+
+// Claude Code stays running while a background agent does, its turn over, and
+// is idle while a background command runs: either way dv shows it waiting, and
+// a message sent then starts a turn rather than waiting behind one.
+func TestWaitingOnBackgroundWork(t *testing.T) {
+	noop := func() {}
+	p := &proc{changed: noop, wrote: noop, ended: noop, sent: noop, cmd: &exec.Cmd{}, stdin: nopWriter{}}
+	p.handle([]byte(`{"type":"system","subtype":"session_state_changed","state":"running"}`))
+	p.handle([]byte(`{"type":"system","subtype":"init"}`))
+	p.handle([]byte(`{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_type":"local_agent","description":"Probe","start_time":1796883630251}]}`))
+	if p.waiting() {
+		t.Fatal("waiting while the turn that started the agent goes on")
+	}
+	p.handle([]byte(`{"type":"result","subtype":"success"}`))
+	if !p.busy || !p.waiting() {
+		t.Fatalf("busy %v, waiting %v once the turn ended on a running agent", p.busy, p.waiting())
+	}
+	if _, err := p.send("m1", "hi", nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.queued) > 0 || p.waiting() {
+		t.Fatal("a message sent while waiting was queued behind a turn")
+	}
+	p.handle([]byte(`{"type":"system","subtype":"init"}`))
+	p.handle([]byte(`{"type":"result","subtype":"success"}`))
+	p.handle([]byte(`{"type":"system","subtype":"background_tasks_changed","tasks":[]}`))
+	if p.waiting() {
+		t.Fatal("waiting with nothing in the background")
+	}
+
+	p.handle([]byte(`{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_type":"local_bash","description":"Sleep"}]}`))
+	p.busy = false // as idle leaves it
+	if p.busy || !p.waiting() || p.background[0].Agent {
+		t.Fatalf("busy %v, waiting %v on a background command", p.busy, p.waiting())
 	}
 }
 

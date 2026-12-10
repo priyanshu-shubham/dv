@@ -642,7 +642,7 @@ export default function AgentView({
   const [fromBy, setFromBy] = useState({});
   const from = fromBy[id] || "";
   const { items: read, live, earlier, lost: dropped, more } = useSession(id, "", from);
-  const items = useMemo(() => withWorked(read, !!live?.busy), [read, live?.busy]);
+  const items = useMemo(() => withWorked(read, !!live?.busy && !live.waiting), [read, live?.busy, live?.waiting]);
   const name = live?.agent === "agy" ? "Antigravity" : "Claude";
   const { available, models = NO_MODELS, mode: defaultMode } = agents[""];
   const [unaskedText] = usePref("user", "unaskedEdits", "");
@@ -843,7 +843,8 @@ export default function AgentView({
   // Not known while dv is out of reach; the rest of live is only what it was.
   // A command run with ! holds the session as a turn does.
   const shellRunning = !!live?.shell && !live.shell.error && !live.shell.stopped;
-  const busy = (!!live?.busy || shellRunning) && !lost;
+  // Only waiting on its background work, its turn is over and a message starts the next.
+  const busy = ((!!live?.busy && !live.waiting) || shellRunning) && !lost;
   // Code added from a conversation goes with that conversation's next message,
   // whichever session Diff and Files are adding to.
   const attachTarget = useMemo(
@@ -2247,6 +2248,11 @@ export default function AgentView({
     </>
   );
 
+  // A board ticket's agent works in the ticket's worktree, inside the
+  // repository: a file it names is that worktree's copy, not this checkout's.
+  const worktree = session?.cwd?.startsWith(root + "/.dv/worktrees/") ? session.cwd.slice(root.length + 1) + "/" : "";
+  const review = useMemo(() => onReview && ((p) => onReview(worktree + p)), [onReview, worktree]);
+
   if (!agents[""].available) {
     return (
       <div className="agent-pane" hidden={!active}>
@@ -2260,10 +2266,6 @@ export default function AgentView({
     );
   }
 
-  // A board ticket's agent works in the ticket's worktree, inside the
-  // repository: a file it names is that worktree's copy, not this checkout's.
-  const worktree = session?.cwd?.startsWith(root + "/.dv/worktrees/") ? session.cwd.slice(root.length + 1) + "/" : "";
-  const review = useMemo(() => onReview && ((p) => onReview(worktree + p)), [onReview, worktree]);
   const inWorktree = (e) => {
     const a = worktree ? e.target.closest?.("a.path-link") : null;
     if (!a?.dataset.path || !onOpenFile) return;
@@ -2494,6 +2496,7 @@ export default function AgentView({
           {busy && !ask && (
             <Activity live={live} items={items} root={root} held={heldHere} since={live?.shell?.since || live?.since || items.findLast((it) => it.turn)?.at} />
           )}
+          {!busy && !lost && !ask && live?.waiting && <Waiting background={live.background} />}
           {incoming.filter((w) => w.queued || w.behind).map(bubble)}
           {/* As the terminal's guess, they are there while the box is empty. */}
           {/* The phone's are chips over its box. */}
@@ -3506,6 +3509,25 @@ function Activity({ live, items, root, since, held }) {
     </button>
   ) : (
     <div className="agent-working">{parts}</div>
+  );
+}
+
+// Waiting is the Activity line for a session whose turn is over while work it
+// left in the background goes on, which wakes it when done.
+function Waiting({ background = [] }) {
+  const agents = background.filter((b) => b.agent).length;
+  const others = background.length - agents;
+  const what = [agents && plural(agents, "background agent"), others && plural(others, "background task")].filter(Boolean).join(" and ");
+  const only = background.length === 1 && background[0].description;
+  const since = background.map((b) => b.started).filter(Boolean).sort()[0];
+  return (
+    <div className="agent-working" title={background.map((b) => b.description).filter(Boolean).join("\n")}>
+      <span className="orb">
+        <Orb state="listening" />
+      </span>
+      <span className="agent-working-label">{["Waiting on " + what, only].filter(Boolean).join(" · ")}</span>
+      {since && <Elapsed from={since} className="agent-working-time" />}
+    </div>
   );
 }
 
@@ -4936,12 +4958,17 @@ export function SessionList({
   const siblings = awayShown.filter(sibling);
   const others = awayShown.filter((a) => !sibling(a));
 
-  // Waiting on you outranks working, which outranks a finish not yet seen.
+  // Waiting on you outranks working, which outranks waiting on its background
+  // work, then a finish not yet seen.
   const badge = (s, waiting) =>
     waiting ? (
       <span className="session-badge asking">Needs you</span>
-    ) : s.busy ? (
+    ) : s.busy && !s.waiting ? (
       <span className="session-badge busy">{s.status ? s.status[0].toUpperCase() + s.status.slice(1) : "Working"}</span>
+    ) : s.waiting ? (
+      <span className="session-badge waiting" title="Its turn is over; what it left running in the background wakes it when done">
+        Waiting
+      </span>
     ) : (
       unseen?.has(s.id) && <span className="session-unseen" title="Finished while you were in another session" />
     );
@@ -4963,7 +4990,7 @@ export function SessionList({
         onKeyDown={(e) => e.key === "Enter" && go()}
       >
         <div className="session-row-head">
-          <span className={cx("session-dot", s.running && "live-" + s.running, s.busy && "busy", req && "asking")} />
+          <span className={cx("session-dot", s.running && "live-" + s.running, s.busy && !s.waiting && "busy", s.waiting && "waiting", req && "asking")} />
           <SessionName title={s.title || "New session"} hint={`${s.title || "New session"}\nIn ${f.name}`} />
           {badge(s, req)}
           <AgentIcon agent={s.agent || "claude"} size={12} className="session-agent-mark" />
@@ -5006,7 +5033,7 @@ export function SessionList({
         onKeyDown={(e) => e.key === "Enter" && onSelect(s.id)}
       >
         <div className="session-row-head">
-          <span className={cx("session-dot", s.running && "live-" + s.running, s.busy && "busy", asking?.has(s.id) && "asking")} />
+          <span className={cx("session-dot", s.running && "live-" + s.running, s.busy && !s.waiting && "busy", s.waiting && "waiting", asking?.has(s.id) && "asking")} />
           <SessionName
             key={s.title}
             title={s.title || s.prompt || "New session"}
@@ -5092,11 +5119,12 @@ export function SessionList({
     );
   };
 
-  const groupHead = (name, label, count) => (
+  const groupHead = (name, label, count, unseenIn = 0) => (
     <button className="session-group session-group-toggle" aria-expanded={!isFolded(name)} onClick={() => fold(name)}>
       {isFolded(name) ? <IconChevron size={10} /> : <IconChevronDown size={10} />}
       {label}
       <span className="session-group-count">{count}</span>
+      {isFolded(name) && unseenIn > 0 && <span className="session-unseen" title={`${unseenIn} finished since you looked`} />}
     </button>
   );
   // A folded group still shows the session on screen and any waiting on you.
@@ -5134,7 +5162,7 @@ export function SessionList({
         {group("others", "Other folders", others, awayRow, keptAway)}
         {group("recent", "Recent", recent, row, kept)}
         {group("settled", "Settled", settled, row, kept)}
-        {tuckedCount > 0 && groupHead("board", "Board", tuckedCount)}
+        {tuckedCount > 0 && groupHead("board", "Board", tuckedCount, [...byTicket.values()].flatMap((g) => g.rows).filter((s) => unseen?.has(s.id)).length)}
         {!isFolded("board") &&
           [...byTicket].map(([id, g]) => (
             <div key={id} className="session-ticket">

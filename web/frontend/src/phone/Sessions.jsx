@@ -202,8 +202,10 @@ function SessionRow({ s, req, unseen, folder, branch, onOpen, onHold, onSwipe, r
   // As the desktop card: waiting on you, then at work, then a finish not yet seen.
   const status = req ? (
     <span className="p-badge-text warn">Needs you</span>
-  ) : s.busy && isOpen(s) ? (
+  ) : s.busy && !s.waiting && isOpen(s) ? (
     <span className="p-badge-text busy">{s.status ? s.status[0].toUpperCase() + s.status.slice(1) : "Working"}</span>
+  ) : s.waiting && isOpen(s) ? (
+    <span className="p-badge-text waiting">Waiting</span>
   ) : (
     unseen && <span className="p-unseen" aria-label="Finished since you looked" />
   );

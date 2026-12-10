@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"html"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -772,8 +773,14 @@ func (t *Transcript) finished(text string) {
 		return
 	}
 	if id != "" {
-		t.tasks[id] = &Task{Status: firstGroup(taskStatus, text), Summary: strings.TrimSpace(firstGroup(taskSummary, text))}
+		t.tasks[id] = &Task{Status: firstGroup(taskStatus, text), Summary: summaryOf(text)}
 	}
+}
+
+// summaryOf is a task notification's summary as said: Claude Code escapes it
+// for the XML it sits in.
+func summaryOf(text string) string {
+	return html.UnescapeString(strings.TrimSpace(firstGroup(taskSummary, text)))
 }
 
 // contentOf is a message's content, a string or blocks: its text, and how many
@@ -825,7 +832,7 @@ func (t *Transcript) prompt(e *entry, r rawEntry, text string, images int, note 
 			p.items[len(p.items)-1].Result = shellOutput(text)
 		}
 	case r.Origin.Kind == "task-notification" || strings.HasPrefix(text, "<task-notification>"):
-		note(strings.TrimSpace(firstGroup(taskSummary, text)), false)
+		note(summaryOf(text), false)
 		e.items[len(e.items)-1].Turn = turn
 	// Sent by another session with SendMessage. Busy, this one gets it as a
 	// queued message, which has only the tag to say so.

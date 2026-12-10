@@ -1,17 +1,19 @@
 import { createContext, Fragment, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { api } from "./api.js";
-import { applyFileFilters, chase, cx, isMac, isTyping, laidOut, listFilter, relTime, usePersisted, yOf } from "./util.js";
+import { applyFileFilters, chase, cx, isMac, isTyping, laidOut, listFilter, relTime, useElementWidth, usePersisted, yOf } from "./util.js";
+import { quickQuestion, useQuickAnswer } from "./quickAnswer.js";
 import { NO_FILTER, PathFilterPanel } from "./PathFilter.jsx";
 
 const altKey = isMac ? "⌥" : "Alt";
 import FileDiff from "./FileDiff.jsx";
 import { flatten } from "./hunks.js";
 import { usePref } from "./prefs.js";
+import { useLookedAt } from "./looked.js";
 import { Modal, OFF_ON, Setting } from "./Overlays.jsx";
 import { MarkdownDocument, MarkdownPreview } from "./Preview.jsx";
 import { ModelPicker, Picker, prettyModel, useModelMenu } from "./Picker.jsx";
 import { filesIn, readImage, Shown } from "./Agent.jsx";
-import { IconArchive, IconBack, IconBranch, IconCheck, IconChevron, IconChevronDown, IconFilter, IconLock, IconOpenOut, IconPanelFold, IconPanelOpen, IconPlus, IconSearch, IconTask, IconTaskDone, IconTrash, IconUndo, IconX, IconEdit } from "./icons.jsx";
+import { IconArchive, IconAsk, IconBack, IconBranch, IconCheck, IconDiff, IconChevron, IconChevronDown, IconFilter, IconLock, IconOpenOut, IconPanelFold, IconPanelOpen, IconPlus, IconSearch, IconTask, IconTaskDone, IconTrash, IconUndo, IconX, IconEdit } from "./icons.jsx";
 
 // The board: a repository's tickets, each taken from a rough request through
 // scope, plan, build and review to a merged pull request, with an agent at
@@ -401,7 +403,13 @@ export function LabelEditor({ labels: given, known = [], onChange }) {
   );
 }
 
-export function StateGlyph({ kind }) {
+// NEED_GLYPH tells apart, without reading, what a ticket waits on the reader
+// for: an agent stopped on a question, code to review, a document to approve.
+const NEED_GLYPH = { answer: IconAsk, review: IconDiff, approve: IconCheck };
+
+export function StateGlyph({ kind, need }) {
+  const Need = kind === "needs" && NEED_GLYPH[need];
+  if (Need) return <Need size={12} className="board-need-glyph" />;
   if (kind === "working") return <span className="board-spin" />;
   if (kind === "ci") return <span className="board-spin ci" />;
   if (kind === "blocked") return <IconLock size={11} />;
@@ -756,7 +764,7 @@ function Card({ t, byId, onOpen, dragging, onDrag, grouped }) {
       {(t.labels?.length > 0 || t.archived) && <div className="board-card-labels">{[t.archived && "Archived", ...(t.labels || [])].filter(Boolean).join(" · ")}</div>}
       {s && !t.archived && (
         <div className={cx("board-state", s.kind)}>
-          <StateGlyph kind={s.kind} />
+          <StateGlyph kind={s.kind} need={needOf(t, s)} />
           <span className="board-state-text">{s.text}</span>
           {s.kids && (
             <span className="board-bar">
@@ -779,8 +787,10 @@ function Card({ t, byId, onOpen, dragging, onDrag, grouped }) {
 
 // BoardSideList is the sidebar in Board mode: what waits on the reader, then
 // what its agents are working on.
-export function BoardSideList({ board, openId, onOpen }) {
+export function BoardSideList({ board, openId, onOpen, requests }) {
   const byId = useMemo(() => Object.fromEntries(board.tickets.map((t) => [t.id, t])), [board.tickets]);
+  const sideRef = useRef(null);
+  const roomy = useElementWidth(sideRef) >= SIDE_ANSWER_PX;
   const rows = board.tickets
     .filter((t) => !t.archived && !t.proposed)
     .map((t) => {
@@ -790,21 +800,31 @@ export function BoardSideList({ board, openId, onOpen }) {
     .filter(({ s }) => s && s.kind !== "split" && s.kind !== "blocked");
   const needs = waitingOrder(rows.filter(({ s }) => needsYou(s)));
   const working = rows.filter(({ s }) => !needsYou(s) && (s.kind === "working" || s.kind === "ci"));
-  const row = ({ t, s }, waited) => (
-    <button key={t.id} className={cx("board-side-row", openId === t.id && "on")} onClick={() => onOpen(t.id)}>
-      <span className="board-side-title">
-        <span className="board-id">{t.id}</span> {t.title}
-      </span>
-      <span className={cx("board-state", s.kind)}>
-        <StateGlyph kind={s.kind} />
-        <span className="board-state-text">{s.text}</span>
-        {waited && <WaitAge t={t} />}
-      </span>
-    </button>
-  );
+  const row = ({ t, s, need }, waited) => {
+    const req = roomy && need === "answer" && requests?.find((r) => r.session === t.askingSession);
+    const button = (
+      <button key={t.id} className={cx("board-side-row", openId === t.id && "on")} onClick={() => onOpen(t.id)}>
+        <span className="board-side-title">
+          <span className="board-id">{t.id}</span> {t.title}
+        </span>
+        <span className={cx("board-state", s.kind)}>
+          <StateGlyph kind={s.kind} need={need} />
+          <span className="board-state-text">{s.text}</span>
+          {waited && <WaitAge t={t} />}
+        </span>
+      </button>
+    );
+    if (!quickQuestion(req)) return button;
+    return (
+      <Fragment key={t.id}>
+        {button}
+        <SideAnswer key={req.id} req={req} onElse={() => onOpen(t.id)} />
+      </Fragment>
+    );
+  };
   return (
     <>
-      <div className="board-side">
+      <div className="board-side" ref={sideRef} onClick={(e) => openId && !e.target.closest(".board-side-row, .board-side-ask") && onOpen(null)}>
         {NEEDS.map(([k, label]) => {
           const list = needs.filter((r) => r.need === k);
           return (
@@ -828,6 +848,49 @@ export function BoardSideList({ board, openId, onOpen }) {
         {!needs.length && !working.length && <div className="board-empty">Nothing waits on you, and no agent is working.</div>}
       </div>
     </>
+  );
+}
+
+// SIDE_ANSWER_PX is how wide the sidebar's list is before its questions are
+// answered in it: narrower, the options would wrap to a word a line.
+const SIDE_ANSWER_PX = 340;
+
+// SideAnswer is an agent's question under its ticket in the sidebar, picked
+// with a click; anything else is said in the ticket, beside its agent.
+function SideAnswer({ req, onElse }) {
+  const { q, picked, sent, error, pick, undo } = useQuickAnswer(req);
+  if (picked)
+    return (
+      <div className="board-side-ask done">
+        <IconCheck size={12} />
+        <span className="board-side-picked">
+          {sent ? "Answered" : "Answering"}: {picked}
+        </span>
+        {!sent && (
+          <button className="ghost" onClick={undo}>
+            Undo
+          </button>
+        )}
+      </div>
+    );
+  return (
+    <div className="board-side-ask">
+      <div className="board-side-q">{q.question}</div>
+      {error && <div className="board-error">{error}</div>}
+      <div className="prompt-list">
+        <div className="prompt-options">
+          {[...q.options.map((o) => [o.label, o.description, () => pick(o.label)]), ["Something else", "In the ticket, beside its agent", onElse]].map(([label, desc, go], i) => (
+            <button key={label} className="palette-row prompt-option choice" onClick={go}>
+              <span className="badge">{i < q.options.length ? i + 1 : "…"}</span>
+              <span className="prompt-choice">
+                <span className="label">{label}</span>
+                {desc && <span className="prompt-choice-desc">{desc}</span>}
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -918,6 +981,7 @@ function BoardStart({ active, drives, onNew }) {
 // session(id) draws a session's conversation, to talk to its agent.
 export default function BoardView({ active, board, load, loadError, openId, onOpen: setOpenId, models, session, onOpenFile, onSymbol, onOpenCode, onLooking, onView }) {
   const [adding, setAdding] = useState(false); // or the stage the new ticket starts at
+  useLookedAt(active);
   const [archived, setArchived] = useState(false);
   const [search, setSearch] = useState("");
   const [labelFilter, setLabelFilter] = useState([]);
@@ -3107,7 +3171,7 @@ export function Parts({ t, byId, onOpen, drives, act }) {
                 {!k.proposed && k.stage !== "merged" && <span className="board-muted">{LABEL[k.stage]}</span>}
                 {s && (
                   <span className={cx("board-state", s.kind)}>
-                    {s.kind === "merged" ? <IconCheck size={10} /> : <StateGlyph kind={s.kind} />}
+                    {s.kind === "merged" ? <IconCheck size={10} /> : <StateGlyph kind={s.kind} need={needOf(k, s)} />}
                     <span className="board-state-text">{s.text}</span>
                   </span>
                 )}
@@ -3698,11 +3762,10 @@ export function GuideStep({ t, guide, step, onStep, onOpenFile, onReturn }) {
 
 // PullRequest is the builder's title and description for the pull request,
 // read and commented on before the reader publishes it, and once open, its
-// link. Open on its own in Your review until then, the one time it matters.
+// link. Folded until asked for: the code is what's read first.
 function PullRequest({ t, text, versions, drives, act, onOpenFile }) {
-  const [open, setOpen] = useState(null);
+  const [shown, setOpen] = useState(false);
   if (!text && !t.pr) return null;
-  const shown = open ?? (t.stage === "review" && !t.pr);
   return (
     <div className="board-box">
       <div className="board-box-head board-review-head">

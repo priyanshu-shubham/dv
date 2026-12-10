@@ -25,7 +25,8 @@ type Session struct {
 	// Where it runs now: "dv", "terminal", or "" when nothing has it open.
 	Running string `json:"running,omitempty"`
 	Busy    bool   `json:"busy,omitempty"`
-	Status  string `json:"status,omitempty"` // "compacting", when dv runs it and it is
+	Waiting bool   `json:"waiting,omitempty"` // on background work only, busy or not
+	Status  string `json:"status,omitempty"`  // "compacting", when dv runs it and it is
 	Open    bool   `json:"open"`
 	// Shared is talked to from dv though another process has it open.
 	Shared bool `json:"shared,omitempty"`

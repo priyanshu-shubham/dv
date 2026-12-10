@@ -602,6 +602,11 @@ html.phone ::-webkit-scrollbar {
   color: var(--accent);
 }
 
+.p-badge-text.waiting {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+  color: var(--accent);
+}
+
 .p-unseen {
   display: inline-block;
   width: 8px;
@@ -2936,61 +2941,431 @@ html.phone .notice .notice-actions button {
 
 /* The Board tab. */
 .p-board {
+  display: flex;
+  flex-direction: column;
   height: 100%;
-  padding-bottom: 96px;
+}
+
+.p-board-seg {
+  flex: none;
+  margin: 8px 16px 4px;
+}
+
+.p-board-n {
+  color: var(--fg-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.on > .p-board-n {
+  color: var(--accent);
+}
+
+.p-board-pane {
+  flex: 1;
+  min-height: 0;
   overflow: auto;
 }
 
-.p-board-filters {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px 16px 0;
-}
-
-.p-board-filters .board-search {
-  width: 100%;
-  height: 40px;
-  font-size: 15px;
+/* Drawn in its tab, which ends where the nav begins: the app's FABs reckon
+   from under the nav. */
+.p-board > .p-fab {
+  bottom: 16px;
 }
 
 .p-board-error {
   padding: 8px 16px 0;
 }
 
-.p-ticket {
-  align-items: flex-start;
+.p-board-empty {
+  padding: 16px;
+  color: var(--fg-3);
 }
 
-.p-ticket.needs .p-ticket-title {
-  color: var(--accent);
-}
-
-.p-ticket-body {
+.p-board-clear {
   display: flex;
-  flex: 1;
   flex-direction: column;
-  min-width: 0;
+  align-items: center;
+  gap: 12px;
+  padding: 40px 16px 16px;
+  color: var(--fg-2);
 }
 
-.p-ticket-top {
+.p-board-clear > svg {
+  color: var(--fg-3);
+}
+
+/* A card of For you: what the ticket asks of the reader, then its title, then
+   the answer where it's small enough to give here. */
+.p-need {
+  margin: 0 12px 8px;
+  padding: 12px 14px;
+  border-radius: var(--r-xl);
+  background: var(--m-surface);
+}
+
+.p-need-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+}
+
+.p-need-top {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-
-.p-ticket-stage {
+  min-width: 0;
   color: var(--fg-3);
   font-size: 12px;
 }
 
-.p-ticket-title {
-  margin-top: 3px;
+.p-need-top .board-age {
+  margin-left: 0;
+}
+
+.p-need-what {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.p-need-what.problem {
+  color: var(--del);
+}
+
+.p-need-what.due {
+  color: var(--mod);
+}
+
+.p-need-title {
+  color: var(--fg);
+  font-size: 15px;
+  line-height: 1.35;
+}
+
+.p-need-meta {
+  color: var(--fg-3);
+  font-size: 12px;
+}
+
+.p-need-problem {
+  margin: 6px 0 0;
+  color: var(--fg-2);
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.p-need-acts {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.p-need-task {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.p-tick {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  box-shadow: inset 0 0 0 2px var(--fg-3);
+  color: transparent;
+}
+
+.p-tick:active {
+  background: var(--accent);
+  box-shadow: none;
+  color: var(--accent-fg);
+}
+
+.p-ask {
+  margin-top: 10px;
+  padding: 10px 4px 4px;
+  border-radius: var(--r-lg);
+  background: var(--bg);
+}
+
+.p-ask-q {
+  padding: 0 10px 6px;
+  color: var(--fg);
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.p-ask .p-need-acts {
+  margin: 4px 10px 8px;
+}
+
+.p-ask-opt {
+  min-height: 48px;
+  padding: 8px 10px;
+  border-radius: var(--r-lg);
+  gap: 14px;
+}
+
+.p-ask-opt .p-row-title {
   font-size: 15px;
 }
 
-.p-ticket .board-state {
+.p-ask-opt .p-row-sub {
+  color: var(--fg-3);
+  font-size: 13px;
+}
+
+.p-ask-other {
+  border-style: dashed;
+}
+
+.p-ask-done {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  color: var(--fg-2);
+  font-size: 14px;
+}
+
+.p-ask-done > svg {
+  flex: none;
+  color: var(--accent);
+}
+
+.p-ask-done > button {
+  margin-left: auto;
+  padding: 6px 4px;
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.p-followups {
+  margin-top: 6px;
+}
+
+.p-followup {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-top: 6px;
+}
+
+.p-followup-title {
+  flex: 1;
+  min-width: 0;
+  padding-right: 4px;
+  font-size: 14px;
+}
+
+.p-followup .p-btn {
+  height: 36px;
+  padding: 0 14px;
+}
+
+.p-followup .p-btn.text {
+  padding: 0 8px;
+  color: var(--fg-2);
+}
+
+/* A row of Running, All and Since you looked. */
+.p-board-row {
+  align-items: flex-start;
+  gap: 14px;
+  min-height: 0;
+  padding: 10px 16px;
+}
+
+.p-board-row > .board-spin,
+.p-board-row > svg,
+.p-board-row > .board-dot {
+  margin-top: 26px;
+}
+
+.p-board-row .p-row-title {
+  font-size: 15px;
+}
+
+.p-board-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--fg-3);
+  font-size: 12px;
+}
+
+.p-board-who {
+  color: var(--accent);
+}
+
+.p-board-label {
+  overflow: hidden;
+  max-width: 120px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.p-board-state {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.p-board-state.needs {
+  color: var(--accent);
+}
+
+.p-board-state.problem {
+  color: var(--del);
+}
+
+.p-board-when {
+  flex: none;
+  color: var(--fg-4);
+  font: var(--fs-xs) / 1 var(--font-mono);
   margin-top: 4px;
+}
+
+.p-board-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 48px;
+  margin: 8px 12px;
+  padding: 0 4px 0 16px;
+  border-radius: 24px;
+  background: var(--m-high);
+  color: var(--fg-3);
+}
+
+.p-board-search > input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: 16px;
+}
+
+.p-board-search > .p-icon {
+  position: relative;
+}
+
+.p-board-search > .p-icon.on {
+  color: var(--accent);
+}
+
+.p-board-search .p-board-n {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  color: var(--accent);
+  font-size: 11px;
+}
+
+.p-board-stages {
+  padding: 0 12px 4px;
+}
+
+.p-board-notice {
+  position: absolute;
+  right: 16px;
+  bottom: 88px;
+  left: 16px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 4px 8px 4px 16px;
+  border-radius: 8px;
+  background: var(--m-highest);
+  box-shadow: var(--shadow-pop);
+}
+
+.p-board-notice > span {
+  flex: 1;
+}
+
+.p-board-notice > button {
+  padding: 8px 12px;
+  color: var(--accent);
+  font-weight: 500;
+}
+
+/* One box: the first line its title. */
+.p-capture-kind {
+  margin: 0 16px 12px;
+}
+
+.p-capture-box {
+  display: block;
+  width: calc(100% - 32px);
+  margin: 0 16px;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: var(--r-lg);
+  outline: none;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.5;
+  resize: none;
+}
+
+.p-capture-box::first-line {
+  font-weight: 600;
+}
+
+.p-capture-hint {
+  padding: 6px 18px 8px;
+  color: var(--fg-3);
+  font-size: 12px;
+}
+
+.p-capture-row {
+  padding: 4px 16px;
+}
+
+.p-capture-date {
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--m-high);
+  color: var(--fg);
+  font: inherit;
+  color-scheme: dark;
+}
+
+.p-capture-thumbs {
+  display: flex;
+  gap: 8px;
+  padding: 4px 16px 8px;
+  overflow-x: auto;
+}
+
+.p-capture-thumbs img {
+  display: block;
+  width: 64px;
+  height: 64px;
+  border-radius: 8px;
+  object-fit: cover;
 }
 
 /* Over the whole app, though drawn inside its tab. */
@@ -3005,44 +3380,413 @@ html.phone .notice .notice-actions button {
   overflow: auto;
 }
 
-.p-ticket-labels {
-  padding: 8px 16px 12px;
+.p-ticket-h {
+  margin: 0;
+  padding: 0 16px 14px;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.3;
 }
 
-.p-ticket-labels .board-labels.edit input {
-  height: 28px;
-  font-size: 13px;
+/* The stages as one thin bar, a segment each, its name under it. */
+.p-stages {
+  display: flex;
+  gap: 3px;
+  padding: 0 16px 10px;
+}
+
+.p-stage {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 0;
+  color: var(--fg-4);
+  font-size: 11px;
+  text-align: left;
+}
+
+.p-stage > i {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--m-highest);
+}
+
+.p-stage.past {
+  color: var(--fg-3);
+}
+
+.p-stage.past > i {
+  background: var(--fg-3);
+}
+
+.p-stage.skip > i {
+  background: repeating-linear-gradient(90deg, var(--m-highest) 0 4px, transparent 4px 7px);
+}
+
+.p-stage.now {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.p-stage.now > i {
+  background: var(--accent);
+}
+
+.p-stage.shown {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.p-ticket-related {
+  padding: 0 16px;
+}
+
+.p-ticket-related:empty {
+  display: none;
+}
+
+.p-ticket-need {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 12px 8px;
+  padding: 10px 14px;
+  border-radius: var(--r-xl);
+  background: var(--m-tonal);
+  font-size: 14px;
+}
+
+.p-ticket-need > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.p-ticket-need.problem {
+  background: color-mix(in srgb, var(--del) 14%, var(--bg-panel));
+}
+
+.p-ticket-ask {
+  margin-top: 4px;
+}
+
+.p-ticket-screen .board-box,
+.p-ticket-screen .board-nothing {
+  margin-right: 12px;
+  margin-left: 12px;
 }
 
 .p-ticket-agents {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 0 16px 8px;
+  margin: 0 12px 4px;
+  overflow: hidden;
+  border-radius: var(--r-xl);
+  background: var(--m-surface);
 }
 
-.p-ticket-agents .p-chip.on {
-  box-shadow: inset 0 0 0 1px var(--accent);
+.p-agent {
+  min-height: 56px;
+  padding: 8px 14px;
+  gap: 12px;
+}
+
+.p-agent + .p-agent {
+  box-shadow: inset 0 1px var(--border-soft);
+}
+
+.p-agent .p-row-title {
+  font-size: 15px;
+}
+
+.p-agent .p-row-sub {
+  overflow: hidden;
+  color: var(--fg-3);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.p-agent-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--m-highest);
+  color: var(--fg-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.p-ticket-tabs {
+  padding: 12px 12px 0;
 }
 
 .p-ticket-doc {
   padding: 12px 16px 24px;
 }
 
-.p-ticket-screen .board-steps {
-  grid-auto-flow: row;
-  grid-template-columns: repeat(4, 1fr);
-  row-gap: 10px;
+.p-ticket-details {
+  padding-bottom: 8px;
 }
 
+.p-ticket-details > .board-labels,
+.p-ticket-details > .board-related {
+  padding: 0 16px;
+}
+
+/* The decision, docked under the thumb. */
 .p-ticket-screen .board-foot {
   flex-wrap: wrap;
-  padding-bottom: calc(8px + env(safe-area-inset-bottom));
+  gap: 8px;
+  padding: 10px 12px calc(12px + env(safe-area-inset-bottom));
+  border-radius: 20px 20px 0 0;
+  background: var(--m-surface);
 }
 
-.p-ticket-screen .board-foot > button,
-.p-ticket-screen .board-next > button {
-  height: 40px;
+.p-ticket-screen .board-foot > .board-error,
+.p-ticket-screen .board-foot > .spacer {
+  display: none;
+}
+
+/* A line of what's said and the lesser choices - the next agent's model,
+   sending back - over the one to make, the width of the screen. */
+.p-ticket-screen .board-next {
+  display: contents;
+}
+
+.p-ticket-screen .board-foot > .board-muted {
+  order: -1;
+  flex-basis: 100%;
+}
+
+.p-ticket-screen .board-foot > button.btn,
+.p-ticket-screen .board-next > button.btn {
+  order: 1;
+  margin-left: auto;
+}
+
+/* Only the main choice's agent shows the model it starts on. */
+.p-ticket-screen .board-next:has(> button.btn) > :not(button) {
+  display: none;
+}
+
+.p-ticket-screen .board-foot:has(.primary)::before {
+  content: "";
+  order: 2;
+  flex-basis: 100%;
+}
+
+.p-ticket-screen .board-foot > button.primary,
+.p-ticket-screen .board-next > button.primary,
+.p-ticket-screen .board-split-btn {
+  order: 3;
+  flex-basis: 100%;
+}
+
+.p-ticket-screen .board-foot button.btn,
+.p-ticket-screen .board-foot button.primary {
+  height: 44px;
+  padding: 0 18px;
+  border-radius: 22px;
+}
+
+.p-ticket-screen .board-foot button.btn {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.p-ticket-screen .board-split-btn {
+  display: flex;
+}
+
+.p-ticket-screen .board-split-btn > button {
+  flex: 1;
+  border-radius: 22px 6px 6px 22px;
+}
+
+.p-ticket-screen .board-split-btn button.board-split-more {
+  padding: 0 14px;
+  border-radius: 6px 22px 22px 6px;
+}
+
+.p-ticket-screen .board-settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: var(--r-lg);
+  background: var(--m-surface);
+}
+
+.p-ticket-screen .board-settings > span:first-child {
+  font-weight: 500;
+}
+
+.p-ticket-screen .board-settings > .board-chips {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+
+/* The walkthrough a step at a time. */
+.p-walk-where {
+  display: flex;
+  gap: 8px;
+  color: var(--fg-3);
+  font-size: 12px;
+}
+
+.p-walk-part {
+  color: var(--accent);
+}
+
+.p-walk-title {
+  margin: 4px 0 6px;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.p-walk-file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin-bottom: 10px;
+  color: var(--fg-3);
+  font: var(--fs-xs) / 1.4 var(--font-mono);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.p-walk-file > span {
+  color: var(--fg-4);
+  white-space: nowrap;
+}
+
+.p-walk-say {
+  margin: 0 0 10px;
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+.p-walk-fact {
+  margin-bottom: 8px;
+  padding: 9px 12px;
+  border-radius: var(--r-lg);
+  background: var(--m-surface);
+  color: var(--fg-2);
+  font-size: 14px;
+}
+
+.p-walk-fact > b {
+  color: var(--mod);
+  font-weight: 500;
+}
+
+.p-walk-code {
+  margin-top: 12px;
+  overflow: hidden;
+  border-radius: var(--r-lg);
+  background: var(--m-surface);
+  font: var(--fs-xs) / 1.7 var(--font-mono);
+}
+
+.p-walk-code.loading {
+  height: 120px;
+}
+
+.p-walk-line {
+  display: flex;
+}
+
+.p-walk-n {
+  flex: none;
+  width: 40px;
+  padding-right: 10px;
+  color: var(--fg-4);
+  text-align: right;
+  user-select: none;
+}
+
+.p-walk-text {
+  min-width: 0;
+  padding-right: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.p-walk-line.add {
+  background: var(--add-bg);
+}
+
+.p-walk-line.add > .p-walk-n {
+  box-shadow: inset 3px 0 var(--add);
+}
+
+.p-walk-line.del {
+  background: var(--del-bg);
+}
+
+.p-walk-line.del > .p-walk-n {
+  box-shadow: inset 3px 0 var(--del);
+}
+
+.p-walk {
+  overflow-wrap: anywhere;
+}
+
+/* A long walk's dots run on to more lines. */
+.p-walk-dots {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px;
+  margin: 12px 0 4px;
+}
+
+.p-walk-dots > button {
+  width: 18px;
+  height: 18px;
+  background: radial-gradient(var(--m-highest) 0 3px, transparent 3.5px);
+}
+
+.p-walk-dots > button.seen {
+  background: radial-gradient(var(--fg-3) 0 3px, transparent 3.5px);
+}
+
+.p-walk-dots > button.on {
+  background: radial-gradient(var(--accent) 0 3.5px, transparent 4px);
+}
+
+.p-walk-nav {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  gap: 8px;
+  margin: 8px -16px -24px;
+  padding: 10px 12px calc(12px + env(safe-area-inset-bottom));
+  border-radius: 20px 20px 0 0;
+  background: var(--m-surface);
+}
+
+.p-walk-nav > .p-btn {
+  height: 44px;
+  border-radius: 22px;
+}
+
+.p-walk-nav > .filled {
+  flex: 1;
+}
+
+.p-walk-next {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -8155,6 +8155,8 @@ div.math-tex .katex-display {
   font-size: var(--fs-xs);
   text-align: center;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-width: 100%;
 }
 
 .agent-compacted-line,
@@ -9394,6 +9396,11 @@ button.ghost.composer-add {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
+.session-badge.waiting {
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
 .mode-unseen {
   display: inline-block;
   flex: none;
@@ -9611,6 +9618,12 @@ button.ghost.composer-add {
 .session-dot.busy {
   background: var(--accent);
   box-shadow: none;
+}
+
+/* Its turn over, with work in the background still to wake it. */
+.session-dot.waiting {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--accent);
 }
 
 /* Waiting on the reader outranks working, in the dot and in the words, and is
@@ -11925,6 +11938,11 @@ a.board-pr:hover {
   background: var(--fg-3);
 }
 
+.board-need-glyph {
+  flex: none;
+  color: var(--accent);
+}
+
 .board-dot.needs {
   background: var(--accent);
 }
@@ -12041,6 +12059,43 @@ a.board-pr:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A question answered under its ticket, in a sidebar wide enough for it. */
+.board-side-ask {
+  margin: 0 0 6px 8px;
+  padding: 6px 4px 4px;
+  border-radius: var(--r-md);
+  background: var(--bg-panel);
+}
+
+.board-side-q {
+  padding: 0 6px 4px;
+  color: var(--fg);
+  font-size: var(--fs-sm);
+}
+
+.board-side-ask .prompt-option .label {
+  white-space: normal;
+}
+
+.board-side-ask.done {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 4px 4px 8px;
+  color: var(--fg-2);
+  font-size: var(--fs-xs);
+}
+
+.board-side-ask.done > svg {
+  flex: none;
+  color: var(--accent);
+}
+
+.board-side-picked {
+  flex: 1;
+  min-width: 0;
 }
 
 .board-side-row .board-state {
@@ -13266,11 +13321,19 @@ a.board-pr:hover {
   font-weight: 600;
 }
 
+/* The room under the end is a spacer, not padding: Chrome pins a sticky
+   bottom - a diff's scrollbar - inside the padding, over the rows under it. */
 .board-doc-body {
   flex: 1;
   min-height: 0;
-  padding: 12px 20px 24px;
+  padding: 12px 20px 0;
   overflow: auto;
+}
+
+.board-doc-body::after {
+  content: "";
+  display: block;
+  height: 24px;
 }
 
 .board-session {

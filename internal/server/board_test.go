@@ -468,6 +468,7 @@ func TestAnAgentOpenedOnATicket(t *testing.T) {
 	s := boardServer(t)
 	tk, _ := s.board.Add(store.Ticket{Title: "Services"})
 	s.board.Update(tk.ID, func(x *store.Ticket) error { x.Stage, x.Started = "scope", "scope"; return nil })
+	s.user.Set("newModel", json.RawMessage(`{"":{"model":"opus","effort":"high","mode":"auto"}}`), nil)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/api/board/"+tk.ID+"/chats", strings.NewReader("{}"))
 	req.Header.Set("Content-Type", "application/json")
@@ -486,8 +487,20 @@ func TestAnAgentOpenedOnATicket(t *testing.T) {
 	if env := strings.Join(s.boardEnv(opened.ID), " "); !strings.Contains(env, "DV_ROLE="+roleChat) || !strings.Contains(env, "DV_TICKET="+tk.ID) {
 		t.Fatalf("its env: %s", env)
 	}
-	if _, err := s.report(tk.ID, agentReport{Role: roleChat, Verb: "show"}); err != nil {
-		t.Fatal(err)
+	if m, e := s.agent.Picked(opened.ID); m != "opus" || e != "high" {
+		t.Fatalf("it starts on %q %q, not the last pick", m, e)
+	}
+	other, _ := s.board.Add(store.Ticket{Title: "Workers"})
+	for _, args := range [][]string{nil, {tk.ID}, {strings.ToLower(tk.ID)}} {
+		if out, err := s.report(tk.ID, agentReport{Role: roleChat, Verb: "show", Args: args}); err != nil || !strings.Contains(out, "Services") {
+			t.Fatalf("show %v: %v %q", args, err, out)
+		}
+	}
+	if out, _ := s.report(tk.ID, agentReport{Role: roleChat, Verb: "show", Args: []string{other.ID}}); !strings.Contains(out, "Workers") {
+		t.Fatalf("show of another ticket: %q", out)
+	}
+	if _, err := s.report(tk.ID, agentReport{Role: roleChat, Verb: "show", Args: []string{"plans"}}); err == nil {
+		t.Fatal("show of a part it doesn't have printed nothing, without an error")
 	}
 	if _, err := s.report(tk.ID, agentReport{Role: roleChat, Verb: "status", Args: []string{"x"}}); err == nil {
 		t.Fatal("it moved the ticket's status")

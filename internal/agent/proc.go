@@ -76,6 +76,11 @@ type proc struct {
 	// another process's, and went with it.
 	ran  time.Time
 	busy bool
+	// background is the work Claude Code has running past its turns. It stays
+	// busy, not idle, while background agents run, though the turn is over
+	// (turnDone) and a message sent then starts the next at once.
+	background []Background
+	turnDone   bool
 	// Whether Claude Code says when a turn is over. A result does not: the
 	// next message can already be on its way when the last one's arrives.
 	states  bool
@@ -346,6 +351,7 @@ func (p *proc) wait(cmd *exec.Cmd, stdout *os.File, read, exited chan struct{}, 
 		deliver(ch, reply{err: errors.New("Claude Code stopped")})
 	}
 	p.cmd, p.stdin, p.busy, p.blocks, p.status, p.queued = nil, nil, false, nil, "", nil
+	p.background, p.turnDone = nil, false
 	p.pid.Store(0)
 	p.mu.Unlock()
 	p.changed()
@@ -429,13 +435,13 @@ func (p *proc) send(id, text string, images []Image) (string, error) {
 	if f := strings.Fields(text); len(f) == 2 && f[0] == "/model" {
 		p.modelCmd = 2
 	}
-	if p.busy {
+	if p.busy && !p.waiting() {
 		// It waits for the step Claude is on, unseen in the transcript till then.
 		p.queued = append(p.queued, Queued{id, text, len(images)})
 	} else {
 		p.blocks, p.since = nil, time.Now()
 	}
-	p.busy, p.err, p.lastUsed = true, "", time.Now()
+	p.busy, p.turnDone, p.err, p.lastUsed = true, false, "", time.Now()
 	p.mu.Unlock()
 	p.changed()
 	err := p.write(map[string]any{
@@ -569,6 +575,23 @@ type message struct {
 	Message struct {
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
+	Tasks []struct {
+		Type        string `json:"task_type"`
+		Description string `json:"description"`
+		Start       int64  `json:"start_time"`
+	} `json:"tasks"` // a background_tasks_changed's: all that run now
+}
+
+// Background is work left running past a turn, which wakes Claude when it ends.
+type Background struct {
+	Agent       bool   `json:"agent,omitempty"`
+	Description string `json:"description,omitempty"`
+	Started     string `json:"started,omitempty"`
+}
+
+// waiting reports whether all Claude is doing is waiting on its background work.
+func (p *proc) waiting() bool {
+	return p.cmd != nil && len(p.background) > 0 && (!p.busy || p.turnDone)
 }
 
 // modelChanged keeps Claude Code's word on a model it moved off, which it
@@ -603,6 +626,10 @@ func (p *proc) handle(line []byte) {
 		p.mu.Lock()
 		switch m.Subtype {
 		case "init":
+			if p.turnDone {
+				p.since = time.Now() // woken by background work, still busy
+			}
+			p.turnDone = false
 			p.using = m.Model
 			if !sameMode(m.Mode, p.mode) {
 				p.mode = m.Mode
@@ -614,6 +641,15 @@ func (p *proc) handle(line []byte) {
 			}
 		case "compact_boundary":
 			p.status = ""
+		case "background_tasks_changed":
+			p.background = nil
+			for _, t := range m.Tasks {
+				b := Background{Agent: strings.HasSuffix(t.Type, "_agent"), Description: t.Description}
+				if t.Start > 0 {
+					b.Started = time.UnixMilli(t.Start).UTC().Format(time.RFC3339Nano)
+				}
+				p.background = append(p.background, b)
+			}
 		case "session_state_changed":
 			// A turn can start with no message, as when a background task ends.
 			if m.State != "idle" && !p.busy {
@@ -663,7 +699,7 @@ func (p *proc) handle(line []byte) {
 
 	case "result":
 		p.mu.Lock()
-		p.busy = p.busy && p.states
+		p.busy, p.turnDone = p.busy && p.states, true
 		if !p.busy {
 			p.queued, p.lastUsed = nil, time.Now()
 		}

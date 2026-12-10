@@ -781,6 +781,20 @@ func (s *Server) handleOpenChat(w http.ResponseWriter, r *http.Request) {
 		id, err = s.agent.Create()
 	}
 	if err == nil {
+		// Started from the page, it begins as a new session there would.
+		var last newModel
+		json.Unmarshal(s.user.All()["newModel"], &last)
+		want := last[""]
+		model, effort := s.picks(id, want.Model, want.Effort)
+		var mode *string
+		if slices.ContainsFunc(agentModes, func(c choice) bool { return c.ID == want.Mode }) {
+			mode = &want.Mode
+		}
+		if model != nil || mode != nil || effort != nil {
+			err = s.agent.Configure(id, model, mode, effort)
+		}
+	}
+	if err == nil {
 		_, err = s.board.Update(t.ID, func(x *store.Ticket) error { x.Chats = append(x.Chats, id); return nil })
 	}
 	if err != nil {
@@ -3457,10 +3471,19 @@ func (s *Server) showTicket(id, role string, args []string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Agents pass an ID as any other session's `dv ticket show ID` takes.
+	which := strings.Join(args, " ")
+	if strings.EqualFold(which, t.ID) {
+		which = ""
+	} else if which != "" && which != "ticket" && which != "plan" {
+		if o, err := s.board.Get(strings.ToUpper(which)); err == nil {
+			return s.showTicket(o.ID, "", nil)
+		}
+		return "", store.TicketError(fmt.Sprintf(`no ticket %s: dv ticket show prints yours, "ticket" or "plan" just that part, and another ticket's ID that ticket`, which))
+	}
 	if t.Task {
 		return s.showTask(t), nil
 	}
-	which := strings.Join(args, " ")
 	// A reviewer mid-round sees only its own findings, so what it looks for
 	// doesn't depend on which peer finished first.
 	mine, blind := -1, false

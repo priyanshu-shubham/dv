@@ -75,8 +75,11 @@ export default function Phone({ app }) {
     app.onComments(t === "comments");
     if (t !== "comments") onMode(t === "files" ? "code" : t);
   };
+  // A session opened over another tab - a Board ticket's agent - turns the
+  // page to Agent while open, and Back returns to that tab, not to Agent.
+  const [sessionFrom, setSessionFrom] = useState(null);
   // Agent is home: Back from any other tab comes to it, as Android's own apps do.
-  useBack(tab !== "agent", () => go("agent"));
+  useBack((sessionFrom || tab) !== "agent", () => go("agent"));
 
   // Android reloads an app it put away; the screen it was on comes back.
   const [inSession, setInSession] = useState(() => opening() || !!sessionStorage.getItem(SESSION_KEY));
@@ -124,8 +127,12 @@ export default function Phone({ app }) {
   const leaveSession = () => {
     if (meta?.task && !app.agent.sessions.length && !app.uncommitted) closeTask().catch(() => setInSession(false));
     else setInSession(false);
+    if (sessionFrom) go(sessionFrom);
   };
   useBack(inSession, leaveSession);
+  useEffect(() => {
+    if (!inSession) setSessionFrom(null);
+  }, [inSession]);
   // Put away, the session stays drawn while its screen slides out.
   const [leaving, setLeaving] = useState(false);
   useEffect(() => {
@@ -135,6 +142,7 @@ export default function Phone({ app }) {
     return () => clearTimeout(t);
   }, [inSession]);
   const openSession = (id) => {
+    setSessionFrom(tab === "agent" ? null : tab);
     app.selectSession(id);
     go("agent");
     setInSession(true);
@@ -312,10 +320,11 @@ export default function Phone({ app }) {
           {/* Kept once opened, so a ticket left for a file it names is there on Back. */}
           {boardVisited && (
             <PhoneBoard
-              shown={tab === "board"}
+              shown={tab === "board" || sessionFrom === "board"}
               ticket={app.ticket}
               onTicketTaken={app.onTicketTaken}
               models={app.agentProps.agents[""].models}
+              requests={app.requests}
               onOpenSession={openSession}
               onOpenFile={(path) => {
                 openFile(path);

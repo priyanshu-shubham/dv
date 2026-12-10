@@ -160,6 +160,7 @@ func (m *Manager) Sessions() []Session {
 			row.Agent = "agy"
 		}
 		row.Running, row.Busy = where(procs[id], live[id])
+		_, row.Waiting = backgroundOf(procs[id])
 		row.Shared = m.shared(id, live[id])
 		row.Temporary, row.Kept, row.Settled = slices.Contains(temporary, id), slices.Contains(kept, id), slices.Contains(settled, id)
 		if gw := gateway.Active(); gw != nil && row.Agent == "" {
@@ -227,6 +228,7 @@ type Activity struct {
 	Agent     string    `json:"agent,omitempty"`
 	Running   string    `json:"running,omitempty"`
 	Busy      bool      `json:"busy,omitempty"`
+	Waiting   bool      `json:"waiting,omitempty"` // see Session.Waiting
 	Status    string    `json:"status,omitempty"`
 	Shared    bool      `json:"shared,omitempty"`
 	Temporary bool      `json:"temporary,omitempty"`
@@ -255,6 +257,7 @@ func (m *Manager) Activity() []Activity {
 	for _, id := range ids {
 		a := Activity{ID: id}
 		a.Running, a.Busy = where(procs[id], live[id])
+		_, a.Waiting = backgroundOf(procs[id])
 		if a.Busy {
 			a.Status = statusOf(procs[id])
 		}
@@ -355,6 +358,20 @@ func (m *Manager) Reply(id string) string {
 		return ""
 	}
 	return lastReply(path)
+}
+
+// backgroundOf is the work a process dv runs has going past its turns, and
+// whether that is all it is doing.
+func backgroundOf(p *proc) ([]Background, bool) {
+	if p == nil {
+		return nil, false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.cmd == nil {
+		return nil, false
+	}
+	return slices.Clone(p.background), p.waiting()
 }
 
 // where says who has a session open: dv, a terminal, or nobody.
@@ -1436,7 +1453,7 @@ func (m *Manager) reap() {
 		var idle []*proc
 		for _, p := range unwatched {
 			p.mu.Lock()
-			if p.cmd != nil && !p.busy && len(p.asks) == 0 && time.Since(p.lastUsed) > idleFor {
+			if p.cmd != nil && !p.busy && len(p.asks) == 0 && len(p.background) == 0 && time.Since(p.lastUsed) > idleFor {
 				idle = append(idle, p)
 			}
 			p.mu.Unlock()
@@ -1472,9 +1489,13 @@ type Live struct {
 	Agent   string `json:"agent,omitempty"`   // "agy"; "" is Claude Code
 	Running string `json:"running,omitempty"` // dv | terminal
 	Busy    bool   `json:"busy,omitempty"`
-	Shared  bool   `json:"shared,omitempty"` // see Session.Shared
-	Model   string `json:"model"`            // asked for; "" is the user's default
-	Using   string `json:"using,omitempty"`
+	// Waiting: its turn is over, and Background is all that goes on. Claude
+	// Code still says busy while it waits on an agent, but not on a command.
+	Waiting    bool         `json:"waiting,omitempty"`
+	Background []Background `json:"background,omitempty"`
+	Shared     bool         `json:"shared,omitempty"` // see Session.Shared
+	Model      string       `json:"model"`            // asked for; "" is the user's default
+	Using      string       `json:"using,omitempty"`
 	// The model the transcript was last answered on, which a resumed session
 	// goes on with unless another is asked for.
 	LastModel   string   `json:"lastModel,omitempty"`
@@ -1907,6 +1928,7 @@ func (m *Manager) update(id string, s *Sub) Update {
 	}
 	f.mu.Unlock()
 	u.Live.Running, u.Live.Busy = where(p, r)
+	u.Live.Background, u.Live.Waiting = backgroundOf(p)
 	u.Live.Shared = m.shared(id, r)
 	return u
 }
