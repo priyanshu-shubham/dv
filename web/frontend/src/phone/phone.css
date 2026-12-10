@@ -3601,15 +3601,18 @@ html.phone .notice .notice-actions button {
 
 .p-ticket-screen .board-split-btn {
   display: flex;
+  gap: 2px;
 }
 
-.p-ticket-screen .board-split-btn > button {
+/* Past the foot's pill radius, which would round the inner ends too. */
+.p-ticket-screen .board-foot .board-split-btn > button {
   flex: 1;
   border-radius: 22px 6px 6px 22px;
 }
 
-.p-ticket-screen .board-split-btn button.board-split-more {
+.p-ticket-screen .board-foot .board-split-btn button.board-split-more {
   padding: 0 14px;
+  border-left: none;
   border-radius: 6px 22px 22px 6px;
 }
 

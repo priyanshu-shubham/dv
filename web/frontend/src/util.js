@@ -325,6 +325,14 @@ export function isTyping(el) {
 // selecting is text selected on the page, which Shift and an arrow extend.
 export const selecting = () => !(window.getSelection()?.isCollapsed ?? true);
 
+// pressedWith is what the page was last pressed with. A finger's selection and
+// double tap raise none of the mouse's events the views listen for: a finger's
+// selection is taken once its handles have rested SELECTION_SETTLE_MS.
+let lastPointer = "mouse";
+window.addEventListener("pointerdown", (e) => (lastPointer = e.pointerType), true);
+export const pressedWith = () => lastPointer;
+export const SELECTION_SETTLE_MS = 800;
+
 export const statusLabel = {
   A: "added",
   M: "modified",

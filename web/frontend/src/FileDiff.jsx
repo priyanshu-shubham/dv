@@ -4,7 +4,7 @@ import { buildBlocks, codeHunks, codeLines, grow, pairRows, revealFor, stripOpen
 import { diffWords, spansToRanges } from "./worddiff.js";
 import { applyRanges, ensureLanguage, escapeHtml, highlightLines, langReady } from "./highlight.js";
 import {
-  charWidth, cx, excerptOf, isMac, isTyping, LRM, PHONE_APP, searchSeed, splitPath, statusLabel, statusLetter, useCopy, useElementWidth, useMedia, visualLength,
+  charWidth, cx, excerptOf, isMac, isTyping, LRM, PHONE_APP, pressedWith, searchSeed, SELECTION_SETTLE_MS, splitPath, statusLabel, statusLetter, useCopy, useElementWidth, useMedia, visualLength,
 } from "./util.js";
 import { hunkOf, PickBar, usePick } from "./phone/Pick.jsx";
 import { AttachButton, ThreadList, Composer } from "./Threads.jsx";
@@ -531,7 +531,7 @@ export function DiffBody({
     };
     const onSelection = () => {
       clearTimeout(settle);
-      if (lastPointer === "touch") settle = setTimeout(commentOnSelection, SELECTION_SETTLE_MS);
+      if (pressedWith() === "touch") settle = setTimeout(commentOnSelection, SELECTION_SETTLE_MS);
     };
     const onPointerUp = (e) => {
       if (e.pointerType !== "touch" || !e.target.closest?.(".code")) return;
@@ -1338,13 +1338,7 @@ function cellOf(node) {
 }
 
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
-const SELECTION_SETTLE_MS = 800;
 const DOUBLE_TAP_MS = 350;
-
-// lastPointer is what the page was last pressed with. A finger's selection and
-// double tap raise none of the mouse's events these views listen for.
-let lastPointer = "mouse";
-window.addEventListener("pointerdown", (e) => (lastPointer = e.pointerType), true);
 
 // Go-to-definition is Cmd+click on a Mac, where Ctrl+click is the right
 // button, and Ctrl+click elsewhere, as in an editor.

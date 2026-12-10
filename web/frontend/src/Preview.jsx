@@ -10,7 +10,7 @@ import { blockAt, isMarkdown, renderMarkdown } from "./markdown.js";
 import { redline } from "./docdiff.js";
 import { usePathsVersion } from "./links.js";
 import { AttachButton, Composer, ThreadList } from "./Threads.jsx";
-import { cx, excerptOf, searchSeed } from "./util.js";
+import { cx, excerptOf, pressedWith, searchSeed, SELECTION_SETTLE_MS } from "./util.js";
 import { IconEye } from "./icons.jsx";
 import { PdfView } from "./Pdf.jsx";
 
@@ -158,18 +158,31 @@ export function MarkdownDocument({
   useEffect(() => {
     const root = ref.current;
     if (!root || !onStartComment) return;
-    const onMouseUp = (e) => {
-      if (e.detail === 2 || e.target.closest?.(".md-threads")) return;
+    const commentOnSelection = () => {
       const sel = window.getSelection();
       if (!sel || sel.isCollapsed || !sel.rangeCount) return;
+      // A comment box sits inside the block it is under: text picked there is the box's.
+      const el = sel.anchorNode?.nodeType === 3 ? sel.anchorNode.parentElement : sel.anchorNode;
+      if (el?.closest?.(".md-threads")) return;
       const from = blockOf(root, sel.anchorNode);
       const to = blockOf(root, sel.focusNode);
       if (!from || !to) return;
       const [a, b] = [Number(from.dataset.src), Number(to.dataset.src)];
       onStartComment(side, Math.min(a, b), blockEnd(root, b < a ? from : to, lines.length), searchSeed(sel.toString()), sel.toString());
     };
+    const onMouseUp = (e) => e.detail !== 2 && !e.target.closest?.(".md-threads") && commentOnSelection();
+    let settle = 0;
+    const onSelection = () => {
+      clearTimeout(settle);
+      if (pressedWith() === "touch") settle = setTimeout(commentOnSelection, SELECTION_SETTLE_MS);
+    };
     root.addEventListener("mouseup", onMouseUp);
-    return () => root.removeEventListener("mouseup", onMouseUp);
+    document.addEventListener("selectionchange", onSelection);
+    return () => {
+      clearTimeout(settle);
+      root.removeEventListener("mouseup", onMouseUp);
+      document.removeEventListener("selectionchange", onSelection);
+    };
   }, [onStartComment, side, lines.length]);
 
   const at = composing;
