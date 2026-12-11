@@ -2423,20 +2423,20 @@ button.headref:hover {
    backing of the page's ground hides the rows passing beneath, where the
    card's own edge would have run straight past them. The card clips its parts
    to its corners. */
-.content .file,
+:is(.content, .board-changes) .file,
 .file:is(.agent-edit, .agent-shown-card) {
   --edge: var(--border-soft);
   border-radius: var(--r-lg);
   box-shadow: var(--card-shadow);
 }
 
-.content .file > .file-head,
+:is(.content, .board-changes) .file >.file-head,
 .file:is(.agent-edit, .agent-shown-card) > .file-head {
   background: none;
 }
 
-.content .file > .file-head::before,
-.content .file > .file-head::after,
+:is(.content, .board-changes) .file >.file-head::before,
+:is(.content, .board-changes) .file >.file-head::after,
 .file:is(.agent-edit, .agent-shown-card) > .file-head::before,
 .file:is(.agent-edit, .agent-shown-card) > .file-head::after {
   content: "";
@@ -2448,14 +2448,14 @@ button.headref:hover {
 /* It reaches up under the strip the head pins below: at a fractional display
    scale the two round to different device pixels, which left a row of code
    showing between them. At the card's top the card clips it away. */
-.content .file > .file-head::before,
+:is(.content, .board-changes) .file >.file-head::before,
 .file:is(.agent-edit, .agent-shown-card) > .file-head::before {
   top: -14px;
   z-index: -2;
   background: var(--bg);
 }
 
-.content .file > .file-head::after,
+:is(.content, .board-changes) .file >.file-head::after,
 .file:is(.agent-edit, .agent-shown-card) > .file-head::after {
   z-index: -1;
   border: 1px solid var(--edge);
@@ -2466,19 +2466,19 @@ button.headref:hover {
 }
 
 /* Folded, the head is the whole card. */
-.content .file > .file-head:last-child::after,
+:is(.content, .board-changes) .file >.file-head:last-child::after,
 .file:is(.agent-edit, .agent-shown-card) > .file-head:last-child::after {
   border-bottom-color: var(--edge);
   border-radius: var(--r-lg);
 }
 
-.content .file > :not(.file-head),
+:is(.content, .board-changes) .file >:not(.file-head),
 .file:is(.agent-edit, .agent-shown-card) > :not(.file-head) {
   border: 0 solid var(--edge);
   border-width: 0 1px;
 }
 
-.content .file > :last-child:not(.file-head),
+:is(.content, .board-changes) .file >:last-child:not(.file-head),
 .file:is(.agent-edit, .agent-shown-card) > :last-child:not(.file-head) {
   border-bottom-width: 1px;
   border-radius: 0 0 var(--r-lg) var(--r-lg);
@@ -7273,6 +7273,30 @@ body.resizing * {
   min-width: 0;
 }
 
+.snippet-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.snippet-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.snippet-name {
+  flex: none;
+  width: 120px;
+  font-family: var(--font-mono);
+}
+
+.snippet-row textarea {
+  flex: 1;
+  min-width: 0;
+  resize: vertical;
+}
+
 /* The session's tools, on the conversation's own ground: the list's card is
    what names it. */
 .agent-head {
@@ -11544,10 +11568,22 @@ button.board-label.on {
   resize: vertical;
 }
 
-.board-comment-x {
+.board-comment:has(> .board-comment-tools) {
+  padding-right: 48px;
+}
+
+.board-comment-tools {
   position: absolute;
   top: 6px;
   right: 6px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.board-comment-x {
+  display: inline-flex;
+  align-items: center;
   border: 0;
   background: none;
   color: var(--fg-3);
@@ -13930,6 +13966,10 @@ a.board-pr:hover {
   color: var(--fg-3);
   font-size: var(--fs-sm);
   font-weight: 600;
+}
+
+.board-changes .file-section {
+  margin-inline: 0;
 }
 
 .board-changes .file-section + .file-section {

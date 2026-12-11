@@ -14,7 +14,7 @@ import { Media, MarkdownDocument, previewKind, PreviewToggle, SvgPreview } from 
 import { PdfView } from "./Pdf.jsx";
 import { absolute, inlineFiles, inside, kindOf, splitShown } from "./shown.js";
 import { Orb } from "./Orb.jsx";
-import { Modal, Switch } from "./Overlays.jsx";
+import { Modal, NO_SNIPPETS, Switch } from "./Overlays.jsx";
 import { say, useOpenIn } from "./Notices.jsx";
 import { choicesOf, EFFORTS, ModelPicker, NO_HIDDEN, NO_NAMES, NO_ORDER, Picker, prettyModel, useRoom } from "./Picker.jsx";
 import { AttachButton, AttachTarget } from "./Threads.jsx";
@@ -34,6 +34,7 @@ import {
   LRM,
   modKey,
   openFolderSession,
+  openSettings,
   PHONE_APP,
   plainText,
   relTime,
@@ -680,15 +681,27 @@ export default function AgentView({
     return () => document.removeEventListener("selectionchange", track);
   }, [draft]);
   const secretList = useSecrets();
+  const [userSettings] = usePref("user", "settings", NO_SETTINGS);
   const hash = useMemo(() => /(?:^|\s)#([A-Za-z0-9_]*)$/.exec(draft.slice(0, caret)), [draft, caret]);
+  // A ; starting a word offers the snippets kept in Settings.
+  const semi = useMemo(() => /(?:^|\s);([A-Za-z0-9_-]*)$/.exec(draft.slice(0, caret)), [draft, caret]);
+  const snippets = userSettings.snippets || NO_SNIPPETS;
   const suggestions = useMemo(() => {
     if (draft === unsuggested) return NO_COMMANDS;
     const slashed = commandsFor(draft, commands);
-    if (slashed.length || !hash) return slashed;
+    if (slashed.length) return slashed;
+    if (semi) {
+      const q = semi[1].toLowerCase();
+      const name = (s) => s.name.toLowerCase();
+      const hits = [...snippets.filter((s) => name(s).startsWith(q)), ...snippets.filter((s) => !name(s).startsWith(q) && name(s).includes(q))];
+      if (hits.length) return hits.map((s) => ({ name: s.name, snippet: s }));
+      return snippets.length || q ? NO_COMMANDS : [{ name: ";new", newSnippet: true }];
+    }
+    if (!hash) return slashed;
     const q = hash[1].toUpperCase();
     const hits = [...secretList.filter((s) => s.name.startsWith(q)), ...secretList.filter((s) => !s.name.startsWith(q) && s.name.includes(q))];
     return [...hits.map((s) => ({ name: s.name, secret: s })), { name: "#new", newSecret: true, as: q }];
-  }, [draft, unsuggested, commands, hash, secretList]);
+  }, [draft, unsuggested, commands, hash, semi, snippets, secretList]);
   // Behind the box, each #NAME of a masked secret drawn as a chip: the box
   // can't draw one, and the name it holds is what the message is sent with.
   const mirrorRef = useRef(null);
@@ -764,7 +777,6 @@ export default function AgentView({
     },
     [addQuote, onAttach, id],
   );
-  const [userSettings] = usePref("user", "settings", NO_SETTINGS);
   // What you might say next, under the latest reply: Claude Code's guess after it.
   const offered = useMemo(() => {
     if (userSettings.promptSuggestions === false || !live?.suggestion) return [];
@@ -1795,7 +1807,14 @@ export default function AgentView({
     });
   };
   const complete = (c) => {
-    if (c.secret || c.newSecret) {
+    if (c.newSnippet) openSettings("agent", ".modal.settings .snippets-head");
+    else if (c.snippet) {
+      const start = caret - semi[0].trimStart().length;
+      const at = start + c.snippet.text.length;
+      setDraft((d) => d.slice(0, start) + c.snippet.text + d.slice(caret));
+      setCaret(at);
+      requestAnimationFrame(() => inputRef.current?.setSelectionRange(at, at));
+    } else if (c.secret || c.newSecret) {
       const start = caret - hash[0].length + (hash[0].startsWith("#") ? 0 : 1);
       // A new one is named as written so far, and put in the box once masked.
       if (c.newSecret) setMasking({ name: c.as, put: (name) => putSecret(name, start, start + hash[0].trimStart().length) });
@@ -1815,7 +1834,7 @@ export default function AgentView({
     <div className="model-list up command-menu" ref={menuRef}>
       {suggestions.map((c, i) => (
         <button
-          key={c.name}
+          key={(c.snippet ? ";" : "") + c.name}
           className={cx(i === pick && "on")}
           onMouseDown={(e) => e.preventDefault()}
           onMouseMove={() => setPick(i)}
@@ -1830,6 +1849,16 @@ export default function AgentView({
             </>
           ) : c.newSecret ? (
             <span className="model-name">{c.as ? `Mask a new secret as #${c.as}…` : "Mask a new secret…"}</span>
+          ) : c.snippet ? (
+            <>
+              <span className="model-name">;{c.name}</span>
+              <span className="model-note">{c.snippet.text}</span>
+            </>
+          ) : c.newSnippet ? (
+            <>
+              <span className="model-name">Add snippets…</span>
+              <span className="model-note">Text you keep in Settings, put in by name after a ;</span>
+            </>
           ) : (
             <>
               <span className="model-name">
@@ -1919,7 +1948,7 @@ export default function AgentView({
   );
   const box = (
     <div className="agent-composer">
-      {docked && askPrompts?.length > 0 && !ask && (
+      {docked && askPrompts?.length > 0 && !ask && !items.length && !incoming.length && (
         <div className="ask-prompts">
           {askPrompts.map((p) => (
             <button key={p} title={`Ask: ${p}`} onClick={() => send(withDraft(p))}>
@@ -1957,7 +1986,7 @@ export default function AgentView({
           onScroll={(e) => mirrorRef.current && (mirrorRef.current.scrollTop = e.target.scrollTop)}
           placeholder={
             (busy ? `Add to what ${name} is doing` : blank ? (task ? `Ask ${name} anything` : `Ask ${name} to do something in this repository`) : `Reply to ${name}`) +
-            " · / for commands, # for secrets"
+            " · / for commands, # for secrets, ; for snippets"
           }
           onChange={(e) => {
             setDraft(e.target.value);
@@ -1976,7 +2005,7 @@ export default function AgentView({
                 return;
               }
               // A # that names no secret is left as written: Enter goes on to send.
-              if ((e.key === "Tab" && !e.shiftKey) || (e.key === "Enter" && !e.shiftKey && draft !== `/${c.name}` && !c.newSecret)) {
+              if ((e.key === "Tab" && !e.shiftKey) || (e.key === "Enter" && !e.shiftKey && draft !== `/${c.name}` && !c.newSecret && !c.newSnippet)) {
                 e.preventDefault();
                 complete(c);
                 return;
@@ -2281,11 +2310,7 @@ export default function AgentView({
     <Pictures.Provider value={pictures}>
     <SessionDir.Provider value={session?.cwd || ""}>
     <div className={cx("agent-pane", docked && "docked")} hidden={!active} ref={paneRef} onClickCapture={inWorktree}>
-      {/* Docked, the selection is the surrounding view's, unless replies says
-          the session is the one to quote it to, as a ticket's agent is. */}
-      {(!docked || replies) && (
-        <SelectionAsk within={paneRef} active={active} onReply={id && !readOnly ? replyWith : null} onAsk={askInNew} onMask={(text) => setMasking({ picked: text })} />
-      )}
+      <SelectionAsk within={paneRef} active={active} onReply={id && !readOnly ? replyWith : null} onAsk={askInNew} onMask={(text) => setMasking({ picked: text })} />
       {phone ? (
         peekItem ? (
           <SessionBar
@@ -2500,7 +2525,7 @@ export default function AgentView({
           {incoming.filter((w) => w.queued || w.behind).map(bubble)}
           {/* As the terminal's guess, they are there while the box is empty. */}
           {/* The phone's are chips over its box. */}
-          {offered.length > 0 && !phone && !busy && !ask && !readOnly && !draft.trim() && (
+          {offered.length > 0 && !phone && !busy && !ask && !readOnly && !draft.trim() && !incoming.length && (
             <div className="agent-followups">
               {offered.map((f, i) => (
                 <button key={i} title={`Put in the message box: ${f.prompt}`} onClick={() => putDraft(f.prompt)}>
@@ -3992,7 +4017,7 @@ function ToolImage({ src, detail = {}, name, thumb }) {
 function AgentText({ text, root, streaming, onAttach }) {
   const parts = useMemo(() => splitShown(md, text), [text]);
   const className = cx("markdown agent-text", streaming && "streaming");
-  const env = { root };
+  const env = { root, dir: useContext(SessionDir) };
   return (
     <div className="agent-reply" ref={copiesAll(text)}>
       {parts.map((p, i) =>

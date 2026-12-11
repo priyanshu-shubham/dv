@@ -217,8 +217,9 @@ export function usageItem(usage) {
                 <span>{l.short}</span>
                 <Meter l={l} />
                 <span className="usage-pct">{Math.round(l.pct)}%</span>
-                <span className="usage-when">
-                  {[said(l), l.resetsAt && `resets ${resetsWhen(l.resetsAt)}`].filter(Boolean).join(", ")}
+                {/* In the same units as how soon it runs out, to read the two against each other. */}
+                <span className="usage-when" title={l.resetsAt ? `Resets ${resetsWhen(l.resetsAt)}` : undefined}>
+                  {[said(l), l.resetsAt && `resets in ${dur(new Date(l.resetsAt) - now)}`].filter(Boolean).join(", ")}
                 </span>
               </div>
             ))}

@@ -9,6 +9,8 @@ import { useGrammarsVersion } from "./highlight.js";
 import { secretsInHTML, secretsInText, useSecrets } from "./secrets.js";
 import { copyText } from "./util.js";
 import { fileIconHTML } from "./fileicons.jsx";
+import { api } from "./api.js";
+import { absolute, inside } from "./shown.js";
 
 let known = { files: new Set(), byBase: new Map(), roots: [], version: 0, cache: new Map() };
 const listeners = new Set();
@@ -101,6 +103,21 @@ function fileLinked(href) {
   return path ? { path, line: Number(a || b || 0) } : null;
 }
 
+// localLink is a written link to a file the list doesn't have - made since the
+// page read it, or ignored - from env's folders: { abs, rel, line }, rel ""
+// outside the repository. null for a web address or an anchor, which would
+// otherwise load dv itself again as a page under the current one.
+function localLink(href, env) {
+  let s = (href || "").replace(/^file:\/\//, "");
+  if (!env?.root || !s || s.startsWith("#") || (/^([a-z][\w+.-]*:|\/\/)/i.test(s) && !/^[a-z]:[\\/]/i.test(s))) return null;
+  try {
+    s = decodeURI(s);
+  } catch {}
+  const [, p, a, b] = PARTS.exec(s.replace(/[?].*$/, ""));
+  const abs = absolute(p, env.dir || env.root);
+  return { abs, rel: inside(abs, env.root), line: Number(a || b || 0) };
+}
+
 function textToken(state, content) {
   const t = new state.Token("text", "", 0);
   t.content = content;
@@ -144,9 +161,13 @@ export function linkPaths(md) {
   const render = md.renderer.rules.link_open || ((tokens, i, opts, env, self) => self.renderToken(tokens, i, opts));
   md.renderer.rules.link_open = (tokens, i, opts, env, self) => {
     const t = tokens[i];
-    const hit = !t.attrGet("data-path") && fileLinked(t.attrGet("href"));
+    const linked = !t.attrGet("data-path");
+    const hit = linked && fileLinked(t.attrGet("href"));
+    const local = linked && !hit && localLink(t.attrGet("href"), env);
     if (hit) t.attrs = pathAttrs(hit);
-    else if (!t.attrGet("data-path")) {
+    else if (local?.rel) t.attrs = pathAttrs({ path: local.rel, line: local.line });
+    else if (linked) {
+      if (local) t.attrSet("href", api.viewURL(local.abs));
       t.attrSet("target", "_blank");
       t.attrSet("rel", "noopener noreferrer");
     }

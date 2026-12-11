@@ -986,6 +986,7 @@ export default function BoardView({ active, board, load, loadError, openId, onOp
   const [search, setSearch] = useState("");
   const [labelFilter, setLabelFilter] = useState([]);
   const [prioFilter, setPrioFilter] = useState([]);
+  const [hideWaiting, setHideWaiting] = usePref("repo", "board:hideWaiting", false);
   const [drag, setDrag] = useState(null);
   const [over, setOver] = useState(null);
   const [back, setBack] = useState(null); // { id, stage }
@@ -1046,6 +1047,7 @@ export default function BoardView({ active, board, load, loadError, openId, onOp
       (archived || !t.archived) &&
       (!labelFilter.length || labelFilter.some((l) => hasLabel(t, l))) &&
       (!prioFilter.length || prioFilter.includes(t.priority || "")) &&
+      (!hideWaiting || !isQuiet(cardState(t, byId))) &&
       (!q || [t.id, t.title, t.request, ...(t.labels || [])].join("\n").toLowerCase().includes(q)),
   );
   // Where a drag would land, by the data-drop of what's under the pointer: a
@@ -1096,7 +1098,7 @@ export default function BoardView({ active, board, load, loadError, openId, onOp
           <input ref={searchRef} value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => e.key === "Escape" && (setSearch(""), e.currentTarget.blur())} placeholder="Search tickets" />
           {!search && <kbd>/</kbd>}
         </label>
-        <BoardFilter tickets={board.tickets} archived={archived} onArchived={setArchived} labels={labelFilter} onLabels={setLabelFilter} prios={prioFilter} onPrios={setPrioFilter} />
+        <BoardFilter tickets={board.tickets} archived={archived} onArchived={setArchived} hideWaiting={hideWaiting} onHideWaiting={setHideWaiting} labels={labelFilter} onLabels={setLabelFilter} prios={prioFilter} onPrios={setPrioFilter} />
         {!board.drives && <span className="board-note">The board's agents run in the dv of the repository's main checkout; open it there to move tickets.</span>}
         {(error || loadError) && <span className="board-error">{error || loadError}</span>}
         <span className="spacer" />
@@ -1588,12 +1590,14 @@ function InboxColumn({ list, tickets, loaded, byId, drives, models, keys, act, o
   );
 }
 
-// BoardFilter is the board's one filter: archived tickets, priorities and
-// labels in a menu, what's picked shown beside it as chips to take off.
-function BoardFilter({ tickets, archived, onArchived, labels, onLabels, prios, onPrios }) {
+// BoardFilter is the board's one filter: archived tickets, waiting ones,
+// priorities and labels in a menu, what's picked shown beside it as chips to
+// take off.
+function BoardFilter({ tickets, archived, onArchived, hideWaiting, onHideWaiting, labels, onLabels, prios, onPrios }) {
   const counts = useMemo(() => labelCounts(tickets.filter((t) => !t.proposed && (archived || !t.archived))), [tickets, archived]);
   const choices = [
     { id: "archived", label: "Archived tickets too" },
+    { id: "waiting", label: "Hide waiting tickets" },
     ...PRIORITIES.map(([k, l]) => ({
       id: `p:${k}`,
       label: (
@@ -1605,9 +1609,10 @@ function BoardFilter({ tickets, archived, onArchived, labels, onLabels, prios, o
     })),
     ...counts.map(([l, n]) => ({ id: `l:${l}`, label: l, tag: String(n) })),
   ];
-  const value = [archived && "archived", ...prios.map((k) => `p:${k}`), ...labels.map((l) => `l:${l}`)].filter(Boolean);
+  const value = [archived && "archived", hideWaiting && "waiting", ...prios.map((k) => `p:${k}`), ...labels.map((l) => `l:${l}`)].filter(Boolean);
   const pick = (id) => {
     if (id === "archived") onArchived(!archived);
+    else if (id === "waiting") onHideWaiting(!hideWaiting);
     else if (id.startsWith("p:")) onPrios(prios.includes(id.slice(2)) ? prios.filter((k) => k !== id.slice(2)) : [...prios, id.slice(2)]);
     else onLabels(toggleLabel(labels, id.slice(2)));
   };
@@ -1621,6 +1626,7 @@ function BoardFilter({ tickets, archived, onArchived, labels, onLabels, prios, o
     <div className="board-chips">
       <Picker button="btn" label={value.length ? `Filter · ${value.length}` : "Filter"} title="Show only some tickets" choices={choices} value={value} multi down search="Find a label" onPick={pick} />
       {archived && chip("archived", "Archived too")}
+      {hideWaiting && chip("waiting", "Waiting hidden")}
       {prios.map((k) => chip(`p:${k}`, `${PRIORITIES.find(([x]) => x === k)[1]} priority`))}
       {labels.map((l) => chip(`l:${l}`, l))}
     </div>
@@ -2830,21 +2836,55 @@ function Commentable({ t, doc, text, drives, act, onOpenFile }) {
   const setPending = (f) => setSaved((s) => ({ ...s, pending: f(s?.pending || []) }));
   const setDraft = (d) => setSaved((s) => ({ ...s, draft: d }));
   const [composing, setComposing] = useState(null);
+  const [editing, setEditing] = useState(null); // { key, text }, a pending comment being changed
   const startComment = useCallback(
     (side, start, end, selected, excerpt) => setComposing({ side, start, end, quote: lines.slice(start - 1, end), selected, excerpt }),
     [lines],
   );
   const keep = (c) => setPending((p) => [...p, { key: String(Date.now() + Math.random()), ...c }]);
   const remove = (c) => setPending((p) => p.filter((x) => x.key !== c.key));
-  const card = (c) => (
-    <div className="board-comment">
-      {c.quote && <blockquote>{c.quote}</blockquote>}
-      <p>{c.text}</p>
-      <button className="board-comment-x" title="Take this comment back" onClick={() => remove(c)}>
-        ×
-      </button>
+  const save = () => {
+    setPending((p) => p.map((x) => (x.key === editing.key ? { ...x, text: editing.text } : x)));
+    setEditing(null);
+  };
+  const box = ({ quote, text, onText, onCancel, onDone, done }) => (
+    <div className="board-comment draft">
+      {quote && <blockquote>{quote}</blockquote>}
+      <textarea
+        autoFocus
+        rows={3}
+        value={text}
+        placeholder={`What should the ${who} change?`}
+        onChange={(e) => onText(e.target.value)}
+        onKeyDown={(e) => (e.key === "Enter" && (e.metaKey || e.ctrlKey) ? text.trim() && onDone() : e.key === "Escape" && (e.stopPropagation(), onCancel()))}
+      />
+      <div className="board-comment-acts">
+        <button className="btn" onClick={onCancel}>
+          Cancel
+        </button>
+        <button className="btn" disabled={!text.trim()} onClick={onDone}>
+          {done}
+        </button>
+      </div>
     </div>
   );
+  const card = (c) =>
+    editing?.key === c.key ? (
+      box({ quote: c.quote, text: editing.text, onText: (text) => setEditing({ key: c.key, text }), onCancel: () => setEditing(null), onDone: save, done: "Save" })
+    ) : (
+      <div className="board-comment">
+        {c.quote && <blockquote>{c.quote}</blockquote>}
+        <p>{c.text}</p>
+        <span className="board-comment-tools">
+          <button className="board-comment-x" title="Edit this comment" onClick={() => setEditing({ key: c.key, text: c.text })}>
+            <IconEdit size={12} />
+          </button>
+          <button className="board-comment-x" title="Take this comment back" onClick={() => remove(c)}>
+            ×
+          </button>
+        </span>
+      </div>
+    );
   const notes = pending.filter((c) => c.end).map((c) => ({ key: c.key, line: c.end, node: card(c) }));
   const add = () => {
     if (draft.text.trim()) keep({ end: 0, quote: draft.quote, text: draft.text });
@@ -2871,25 +2911,7 @@ function Commentable({ t, doc, text, drives, act, onOpenFile }) {
             <div key={c.key}>{card(c)}</div>
           ))}
           {draft ? (
-            <div className="board-comment draft">
-              {draft.quote && <blockquote>{draft.quote}</blockquote>}
-              <textarea
-                autoFocus
-                rows={3}
-                value={draft.text}
-                placeholder={`What should the ${who} change?`}
-                onChange={(e) => setDraft({ ...draft, text: e.target.value })}
-                onKeyDown={(e) => (e.key === "Enter" && (e.metaKey || e.ctrlKey) ? add() : e.key === "Escape" && (e.stopPropagation(), setDraft(null)))}
-              />
-              <div className="board-comment-acts">
-                <button className="btn" onClick={() => setDraft(null)}>
-                  Cancel
-                </button>
-                <button className="btn" disabled={!draft.text.trim()} onClick={add}>
-                  Add comment
-                </button>
-              </div>
-            </div>
+            box({ quote: draft.quote, text: draft.text, onText: (text) => setDraft({ ...draft, text }), onCancel: () => setDraft(null), onDone: add, done: "Add comment" })
           ) : (
             <div className="board-comment-acts">
               <span className="board-muted">Select text to comment on it, or</span>

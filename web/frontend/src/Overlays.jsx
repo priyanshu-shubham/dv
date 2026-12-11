@@ -12,7 +12,7 @@ import { applyRanges, ensureLanguage, escapeHtml, highlightLines, langReady } fr
 import { findRegExp } from "./find.js";
 import { MarkdownDocument, Media, previewKind, PreviewToggle, SvgPreview } from "./Preview.jsx";
 import {
-  IconAsk, IconBack, IconBell, IconBolt, IconCheck, IconFile, IconGauge, IconLayers, IconLock, IconPalette, IconRefresh, IconSearch, IconServer, IconShell, IconSpark, IconSplit, IconSymbol, IconX,
+  IconAsk, IconBack, IconBell, IconBolt, IconCheck, IconFile, IconGauge, IconLayers, IconLock, IconPalette, IconPlus, IconRefresh, IconSearch, IconServer, IconShell, IconSpark, IconSplit, IconSymbol, IconX,
 } from "./icons.jsx";
 import { MachineSetting } from "./Machine.jsx";
 import { tabIconJPEG, tabIconURL } from "./favicon.js";
@@ -1081,7 +1081,7 @@ export function SettingsOverlay({
     ["appearance", "Appearance", IconPalette, "Theme, colours and fonts"],
     ["diff", "Diff", IconSplit, phone ? "Context and wrapping" : "Layout, context and wrapping"],
     ["notifications", "Notifications", IconBell, "This phone, Telegram, Google Chat"],
-    ["agent", "Agent", IconSpark, "Prompts, suggestions, titles"],
+    ["agent", "Agent", IconSpark, "Prompts, suggestions, titles, snippets"],
     ["models", "Models", IconLayers, "Sign-ins, Gemini, OpenAI, providers, the picker"],
     ["secrets", "Secrets", IconLock, secretCount ? `${secretCount} masked · asking · .env files` : "Masking, asking, .env files"],
     ...(terminal ? [["terminal", "Terminal", IconShell, "Copying and typing"]] : []),
@@ -1265,6 +1265,7 @@ export function SettingsOverlay({
               onPick={(on) => onChange({ addedTemporary: on })}
               choices={OFF_ON}
             />
+            <SnippetSettings snippets={settings.snippets} onChange={onChange} />
           </>
         )}
         {tab === "models" && <Models settings={settings} onChange={onChange} list={models} />}
@@ -2862,6 +2863,79 @@ function RestartRow({ working, update }) {
         </button>
       </span>
     </div>
+  );
+}
+
+export const NO_SNIPPETS = [];
+export const snippetName = (s) => s.replace(/[^A-Za-z0-9_-]/g, "");
+
+// SnippetSettings is the text a ; in the message box puts in by name.
+function SnippetSettings({ snippets = NO_SNIPPETS, onChange }) {
+  const [adding, setAdding] = useState({ name: "", text: "" });
+  const save = (list) => onChange({ snippets: list.length ? list : undefined });
+  const add = () => {
+    if (!adding.name || !adding.text.trim()) return;
+    save([...snippets.filter((s) => s.name !== adding.name), adding]);
+    setAdding({ name: "", text: "" });
+  };
+  const row = (s, i) => (
+    <div key={s.name + i} className="snippet-row">
+      <input
+        className="snippet-name"
+        defaultValue={s.name}
+        aria-label="Name"
+        onInput={(e) => (e.target.value = snippetName(e.target.value))}
+        onBlur={(e) => e.target.value && e.target.value !== s.name && save(snippets.with(i, { ...s, name: e.target.value }))}
+        onKeyDown={(e) => e.stopPropagation()}
+      />
+      <textarea
+        rows={2}
+        defaultValue={s.text}
+        aria-label="Text"
+        onBlur={(e) => e.target.value.trim() && e.target.value !== s.text && save(snippets.with(i, { ...s, text: e.target.value }))}
+        onKeyDown={(e) => e.stopPropagation()}
+      />
+      <button className="ghost" title="Remove this snippet" onClick={() => save(snippets.filter((_, j) => j !== i))}>
+        <IconX size={12} />
+      </button>
+    </div>
+  );
+  return (
+    <>
+      <div className="settings-row snippets-head">
+        <div className="settings-text">
+          <div>Snippets</div>
+          <div className="settings-note">Text you put in a message by name: type ; and pick one, or keep typing its name to narrow the list.</div>
+        </div>
+      </div>
+      <div className="snippet-list">
+        {snippets.map(row)}
+        <div className="snippet-row">
+          <input
+            className="snippet-name"
+            value={adding.name}
+            placeholder="name"
+            aria-label="Name"
+            onChange={(e) => setAdding({ ...adding, name: snippetName(e.target.value) })}
+            onKeyDown={(e) => e.stopPropagation()}
+          />
+          <textarea
+            rows={2}
+            value={adding.text}
+            placeholder="What it puts in the message"
+            aria-label="Text"
+            onChange={(e) => setAdding({ ...adding, text: e.target.value })}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) add();
+            }}
+          />
+          <button className="ghost" title="Add it" disabled={!adding.name || !adding.text.trim()} onClick={add}>
+            <IconPlus size={12} />
+          </button>
+        </div>
+      </div>
+    </>
   );
 }
 
