@@ -5,7 +5,7 @@ import { DiffBody } from "./FileDiff.jsx";
 import { grow } from "./hunks.js";
 import { ensureLanguage, highlightLines, langReady } from "./highlight.js";
 import { useLayer } from "./Overlays.jsx";
-import { MarkdownDocument, previewKind, PreviewToggle, SvgPreview } from "./Preview.jsx";
+import { FilePreview, MarkdownDocument, previewKind, PreviewToggle } from "./Preview.jsx";
 import { cx, isTyping, LRM, selectedAttr, splitPath, useCopy, usePersisted } from "./util.js";
 import { readPref, usePref } from "./prefs.js";
 import { AgentIcon, IconFile, IconX } from "./icons.jsx";
@@ -988,7 +988,7 @@ function RequestCard({ req, preview: p, what, comments, onComments, view, contex
         {previewable && preview && kind === "markdown" && (
           <MarkdownDocument lines={fd.newLines} path={p.path} onOpenFile={p.inRepo ? onOpenFile : null} {...commentable} />
         )}
-        {previewable && preview && kind === "svg" && <SvgPreview oldLines={fd.status !== "A" && fd.oldLines} newLines={fd.newLines} />}
+        {previewable && preview && kind !== "markdown" && <FilePreview path={p.path} oldLines={fd.status !== "A" && fd.oldLines} newLines={fd.newLines} />}
         {shown && !(previewable && preview) && (
           <DiffBody
             fd={fd}

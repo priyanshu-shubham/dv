@@ -9,7 +9,7 @@ import {
 import { hunkOf, PickBar, usePick } from "./phone/Pick.jsx";
 import { AttachButton, ThreadList, Composer } from "./Threads.jsx";
 import { api } from "./api.js";
-import { asMedia, MarkdownDocument, MediaCompare, previewKind, PreviewToggle, SvgPreview } from "./Preview.jsx";
+import { asMedia, FilePreview, MarkdownDocument, MediaCompare, previewKind, PreviewToggle } from "./Preview.jsx";
 import { IconCheck, IconChevron, IconChevronDown, IconComment, IconFile, IconSplit, IconUndo, IconX } from "./icons.jsx";
 import { FileIcon } from "./fileicons.jsx";
 import { codeRowHeight } from "./appearance.js";
@@ -33,7 +33,7 @@ function FileDiff({
   const [preview, setPreview] = useState(false);
   const media = asMedia(entry);
   const kind = previewKind(entry.path);
-  const previewable = kind === "svg" || (kind === "markdown" && entry.status !== "D");
+  const previewable = kind === "svg" || kind === "html" || (kind === "markdown" && entry.status !== "D");
   const previewing = previewable && preview;
 
   useEffect(() => {
@@ -228,8 +228,8 @@ function FileDiff({
               onSearch={onSearch}
             />
           )}
-          {fd && !fd.binary && !fd.tooLarge && previewing && kind === "svg" && (
-            <SvgPreview oldLines={entry.status !== "A" && fd.oldLines} newLines={entry.status !== "D" && fd.newLines} />
+          {fd && !fd.binary && !fd.tooLarge && previewing && kind !== "markdown" && (
+            <FilePreview path={entry.path} oldLines={entry.status !== "A" && fd.oldLines} newLines={entry.status !== "D" && fd.newLines} />
           )}
           {fd && !fd.binary && !fd.tooLarge && !previewing && (
             <DiffBody

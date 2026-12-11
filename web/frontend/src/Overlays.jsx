@@ -10,7 +10,7 @@ import { blockAt } from "./markdown.js";
 import { cx, isMac, isTyping, LRM, modKey, openFolderSession, relTime, statusLabel, useCopy, useDebounced, useMedia } from "./util.js";
 import { applyRanges, ensureLanguage, escapeHtml, highlightLines, langReady } from "./highlight.js";
 import { findRegExp } from "./find.js";
-import { MarkdownDocument, Media, previewKind, PreviewToggle, SvgPreview } from "./Preview.jsx";
+import { FilePreview, MarkdownDocument, Media, previewKind, PreviewToggle } from "./Preview.jsx";
 import {
   IconAsk, IconBack, IconBell, IconBolt, IconCheck, IconFile, IconGauge, IconLayers, IconLock, IconPalette, IconPlus, IconRefresh, IconSearch, IconServer, IconShell, IconSpark, IconSplit, IconSymbol, IconX,
 } from "./icons.jsx";
@@ -777,7 +777,7 @@ export function FileViewer({
                 onSearch={onSearch}
               />
             ) : (
-              <SvgPreview newLines={at === "old" ? fd.oldLines : fd.newLines} />
+              <FilePreview path={file} newLines={at === "old" ? fd.oldLines : fd.newLines} />
             )}
           </div>
         )}

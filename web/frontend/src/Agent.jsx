@@ -10,7 +10,7 @@ import { commentEvent, Request, RequestTitle, saidWith } from "./AgentPrompt.jsx
 import { DiffBody } from "./FileDiff.jsx";
 import { grow } from "./hunks.js";
 import { codeBlocks, ensureLanguage, highlightLines, langReady } from "./highlight.js";
-import { Media, MarkdownDocument, previewKind, PreviewToggle, SvgPreview } from "./Preview.jsx";
+import { FilePreview, Media, MarkdownDocument, previewKind, PreviewToggle } from "./Preview.jsx";
 import { PdfView } from "./Pdf.jsx";
 import { absolute, inlineFiles, inside, kindOf, splitShown } from "./shown.js";
 import { Orb } from "./Orb.jsx";
@@ -4663,7 +4663,7 @@ function EditCard({ item, session, view, contextLines, wrap, threads, onAttach, 
             onAttach={attach}
           />
         )}
-        {previewable && preview && kind === "svg" && <SvgPreview oldLines={fd.status !== "A" && fd.oldLines} newLines={fd.newLines} />}
+        {previewable && preview && kind !== "markdown" && <FilePreview path={e.path} oldLines={fd.status !== "A" && fd.oldLines} newLines={fd.newLines} />}
         {fd && !fd.binary && !fd.tooLarge && !(previewable && preview) && (
           <DiffBody
             fd={fd}

@@ -4,7 +4,7 @@ import { DiffBody } from "./FileDiff.jsx";
 import { AttachButton, Composer, ThreadList } from "./Threads.jsx";
 import { newLineFor } from "./hunks.js";
 import { ensureLanguage } from "./highlight.js";
-import { asMedia, MarkdownDocument, Media, previewKind, PreviewToggle, SvgPreview } from "./Preview.jsx";
+import { asMedia, FilePreview, MarkdownDocument, Media, previewKind, PreviewToggle } from "./Preview.jsx";
 import { cx, LRM, splitPath, statusLabel, statusLetter, useCopy } from "./util.js";
 import { IconBack, IconComment, IconForward, IconSplit } from "./icons.jsx";
 import { FileIcon } from "./fileicons.jsx";
@@ -164,7 +164,7 @@ export default function CodeView({
             onSearch={onSearch}
           />
         )}
-        {readable && kind === "svg" && preview && <SvgPreview newLines={lines} />}
+        {readable && kind !== "markdown" && kind && preview && <FilePreview path={path} newLines={lines} />}
         {readable && !media && !(kind && preview) && (
           <DiffBody
             view="code"

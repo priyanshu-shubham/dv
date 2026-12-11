@@ -8,16 +8,17 @@ import { drawMath } from "./math.js";
 import { ensureLanguage } from "./highlight.js";
 import { blockAt, isMarkdown, renderMarkdown } from "./markdown.js";
 import { redline } from "./docdiff.js";
-import { usePathsVersion } from "./links.js";
+import { repoRoot, usePathsVersion } from "./links.js";
 import { AttachButton, Composer, ThreadList } from "./Threads.jsx";
 import { cx, excerptOf, pressedWith, searchSeed, SELECTION_SETTLE_MS } from "./util.js";
 import { IconEye } from "./icons.jsx";
 import { PdfView } from "./Pdf.jsx";
+import { absolute } from "./shown.js";
 
 const SVG = "image/svg+xml";
 
-// previewKind is what Preview toggles a file's lines to: "markdown", "svg" or "".
-export const previewKind = (path) => (isMarkdown(path) ? "markdown" : /\.svg$/i.test(path) ? "svg" : "");
+// previewKind is what Preview toggles a file's lines to: "markdown", "svg", "html" or "".
+export const previewKind = (path) => (isMarkdown(path) ? "markdown" : /\.svg$/i.test(path) ? "svg" : /\.html?$/i.test(path) ? "html" : "");
 
 // asMedia is whether a listed file is shown as media in place of lines. An SVG
 // is text as well, so it keeps its lines and previews instead.
@@ -283,6 +284,39 @@ export function SvgPreview({ oldLines, newLines }) {
   return <MediaCompare type={SVG} oldSrc={src(oldLines)} newSrc={src(newLines)} />;
 }
 
+// FilePreview is the preview of a file that is not Markdown: SVG or HTML.
+export const FilePreview = ({ path, oldLines, newLines }) =>
+  previewKind(path) === "html" ? <HtmlPreview path={path} oldLines={oldLines} newLines={newLines} /> : <SvgPreview oldLines={oldLines} newLines={newLines} />;
+
+// HtmlPreview draws an HTML file's lines as a page, before and after as an
+// SVG's are. Its relative URLs - styles, scripts, pictures - are read beside
+// the file in the working tree, whichever side is drawn. Not sandboxed: dv
+// serves files only to its own origin, as it does a page a reply shows.
+export function HtmlPreview({ path, oldLines, newLines }) {
+  const base = api.viewURL(absolute(path.slice(0, path.lastIndexOf("/") + 1), repoRoot()));
+  const both = oldLines && newLines;
+  const frame = (lines, label) => (
+    <figure className="media media-html">
+      {label && <figcaption className="media-label">{label}</figcaption>}
+      <iframe className="html-preview" title={label || "Preview"} srcDoc={withBase(lines.join("\n"), base)} />
+    </figure>
+  );
+  return (
+    <div className={cx("media-compare", both && "both")}>
+      {oldLines && frame(oldLines, both && "Before")}
+      {newLines && frame(newLines, both && "After")}
+    </div>
+  );
+}
+
+// withBase puts a <base> in the page's head, or after its doctype: before
+// one, it would draw the page in quirks mode.
+function withBase(text, href) {
+  const tag = `<base href="${href.replace(/"/g, "&quot;")}">`;
+  const at = /<head\b[^>]*>/i.exec(text) || /<!doctype[^>]*>/i.exec(text);
+  return at ? text.slice(0, at.index + at[0].length) + tag + text.slice(at.index + at[0].length) : tag + text;
+}
+
 // MediaCompare is a changed media file: before on the left, after on the
 // right, and one of them alone for a file added or deleted.
 export function MediaCompare({ type, oldSrc, newSrc }) {
@@ -350,13 +384,14 @@ function duration(s) {
 }
 
 export function PreviewToggle({ on, onChange, kind }) {
-  const what = kind === "svg" ? "image" : "Markdown";
+  const what = kind === "svg" ? "image" : kind === "html" ? "page" : "Markdown";
+  const source = kind === "svg" ? "SVG" : kind === "html" ? "HTML" : "Markdown";
   return (
     <button
       className={cx("btn", on && "on")}
       aria-pressed={on}
       onClick={() => onChange(!on)}
-      title={on ? `Show the ${kind === "svg" ? "SVG" : "Markdown"} source` : `Show the ${what} rendered`}
+      title={on ? `Show the ${source} source` : `Show the ${what} rendered`}
     >
       <IconEye size={12} />
       <span className="btn-label">Preview</span>

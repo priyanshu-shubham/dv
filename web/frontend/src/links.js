@@ -33,6 +33,8 @@ export function setPaths(paths, roots) {
   listeners.forEach((f) => f());
 }
 
+export const repoRoot = () => known.roots[0] || "";
+
 // usePathsVersion redraws what links paths once the files are known, or change.
 export const usePathsVersion = () => useSyncExternalStore(subscribe, () => known.version);
 

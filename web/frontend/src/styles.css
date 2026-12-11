@@ -4281,8 +4281,26 @@ a.path-link > .file-icon {
   width: min(480px, 100%);
 }
 
-.media-pdf {
+.media-pdf,
+.media-html {
   align-items: stretch;
+}
+
+/* White as a browser's own page, whatever dv's theme: a page that sets no
+   background expects it. */
+.html-preview {
+  display: block;
+  width: 100%;
+  height: 70vh;
+  min-height: 120px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: #fff;
+}
+
+/* Edge to edge in the pane, as the page would fill a browser's window. */
+.media-compare:has(> .media-html) {
+  padding: 0;
 }
 
 .pdf-view {
