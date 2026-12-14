@@ -726,7 +726,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		Scope:     req.Scope,
 		BaseSHA:   s.repo.Head().SHA,
 		Origin:    req.Origin,
-	}, req.Body, authorOr(req.Author))
+	}, req.Body, commentAuthor(r, req.Author))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -744,7 +744,7 @@ func (s *Server) handleReply(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, fmt.Errorf("comment body is empty"))
 		return
 	}
-	t, err := s.store.AddReply(r.PathValue("id"), req.Body, authorOr(req.Author))
+	t, err := s.store.AddReply(r.PathValue("id"), req.Body, commentAuthor(r, req.Author))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
@@ -883,6 +883,14 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+// commentAuthor is who wrote a comment: an agent's, through `dv api`, is never the user's.
+func commentAuthor(r *http.Request, a string) string {
+	if isAgent(r) && (strings.TrimSpace(a) == "" || strings.EqualFold(strings.TrimSpace(a), "you")) {
+		return "agent"
+	}
+	return authorOr(a)
 }
 
 func authorOr(a string) string {

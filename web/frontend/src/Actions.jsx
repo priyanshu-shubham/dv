@@ -4,7 +4,7 @@ import { boot } from "./boot.js";
 import { usePref } from "./prefs.js";
 import { cx } from "./util.js";
 import { Modal, modesFor, OFF_ON, Setting, usePaletteNav } from "./Overlays.jsx";
-import { ModelPicker, useModelMenu } from "./Picker.jsx";
+import { ModelPicker, Picker, useModelMenu } from "./Picker.jsx";
 import {
   AgentIcon, IconArrowDown, IconAsk, IconBack, IconBolt, IconBranch, IconCheck, IconComment, IconEdit, IconEye, IconFile, IconGauge, IconKeyboard,
   IconNewSession, IconOpenOut, IconPad, IconPlus, IconRefresh, IconSettings, IconShell, IconSplit, IconTemporary, IconX,
@@ -67,11 +67,44 @@ export function useAgentChoices(off = false) {
   return info;
 }
 
+// useFolders is where an action kept for every repo can run on its own: a
+// hub's folders, or a lone dv's own; here is the one this page is on.
+function useFolders() {
+  const [folders, setFolders] = useState(null);
+  useEffect(() => {
+    let live = true;
+    const here = api.meta().then((m) => m.root, () => undefined);
+    const hub = api.hubFolders().then((r) => r.folders.filter((f) => !f.missing).map(({ path, name, place }) => ({ path, name, place })), () => null);
+    Promise.all([here, hub]).then(([root, list]) => {
+      if (live) setFolders({ here: root, list: list || (root ? [{ path: root, name: root.split("/").pop(), place: root }] : []) });
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  return folders;
+}
+
 const modelsFor = (a, info) => (a.agent === "codex" ? info?.codex?.models : info?.models) || [];
+
+// An action can run on its own every so many minutes (every), while dv is
+// open: one kept for every repo once, in its folder. The server keeps time.
+const EVERY = [15, 30, 60, 180, 360, 720, 1440, 10080];
+const UNITS = [[10080, "week"], [1440, "day"], [60, "hour"], [1, "minute"]];
+export function everyText(m) {
+  const [n, unit] = UNITS.find(([n]) => m % n === 0);
+  return m === n ? `every ${unit}` : `every ${m / n} ${unit}s`;
+}
+const repeats = (a) => a.kind === "command" || (a.where !== "current" && (a.agent !== "codex" || !!a.exec));
 
 // describe is what an action does, in the few words under its name, from the
 // action alone where it can be: the model's label is kept with it.
 export function describe(a, info) {
+  const d = describeOnce(a, info);
+  return a.every > 0 && repeats(a) ? `${d} · ${everyText(a.every)}` : d;
+}
+
+function describeOnce(a, info) {
   // The page's own say what they do, or that it goes without saying.
   if (a.note !== undefined) return a.note;
   if (a.builtin) return "Built in · only when it fast-forwards";
@@ -509,9 +542,21 @@ function ActionForm({ action, info, onSave, onCancel }) {
   const choices = codex ? models : menu;
   const model = choices.find((m) => m.id === a.model);
   const command = a.kind === "command";
-  const ok = a.name.trim() && (command ? a.command : a.prompt).trim();
+  const every = repeats(a) && a.every > 0 ? a.every : 0;
+  const folders = useFolders();
+  const folder = a.folder || folders?.here;
+  const ok = a.name.trim() && (command ? a.command : a.prompt).trim() && !(every && a.scope === "user" && !folder);
   const save = () =>
-    ok && onSave({ ...a, name: a.name.trim(), prompt: a.prompt.trim(), command: a.command.trim(), modelLabel: a.modelLabel || (a.model && model?.label) || "" });
+    ok &&
+    onSave({
+      ...a,
+      name: a.name.trim(),
+      prompt: a.prompt.trim(),
+      command: a.command.trim(),
+      modelLabel: a.modelLabel || (a.model && model?.label) || "",
+      every: every || undefined,
+      folder: every && a.scope === "user" ? folder : undefined,
+    });
   const onKey = (e) => {
     e.stopPropagation();
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) save();
@@ -616,6 +661,38 @@ function ActionForm({ action, info, onSave, onCancel }) {
             </>
           )}
         </>
+      )}
+      {repeats(a) && (
+        <div className="settings-row">
+          <div className="settings-text">
+            <div>On its own</div>
+            <div className="settings-note">
+              {every
+                ? "While dv is open. One missed while it wasn't runs once when it is, and it waits while its last run is still going."
+                : "Runs only when you run it."}
+            </div>
+          </div>
+          <Picker
+            label={every ? everyText(every).replace(/^e/, "E") : "Off"}
+            choices={[0, ...EVERY, ...(every && !EVERY.includes(every) ? [every] : [])].map((m) => ({ id: m, label: m ? everyText(m).replace(/^e/, "E") : "Off" }))}
+            value={every}
+            onPick={(v) => edit({ every: v || undefined })}
+          />
+        </div>
+      )}
+      {every > 0 && a.scope === "user" && (
+        <div className="settings-row">
+          <div className="settings-text">
+            <div>In the folder</div>
+            <div className="settings-note">Kept for every repo, it runs once, here.</div>
+          </div>
+          <Picker
+            label={folders?.list.find((f) => f.path === folder)?.name || folder || "Pick one"}
+            choices={(folders?.list || []).map((f) => ({ id: f.path, label: f.name, description: f.place }))}
+            value={folder || ""}
+            onPick={(folder) => edit({ folder })}
+          />
+        </div>
       )}
       <div className="action-form-foot">
         <button className="mini" onClick={onCancel}>

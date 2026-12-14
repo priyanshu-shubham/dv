@@ -152,13 +152,15 @@ func AskLooseSecrets(user *store.Prefs) func() bool {
 
 // AgentInstructions reads what dv adds to a session's own instructions as it
 // starts: how to show files in a reply, unless the setting filesInReplies is
-// off, and what a masked secret's placeholder is, while any are.
+// off, how to reach dv through `dv api`, and what a masked secret's
+// placeholder is, while any are.
 func AgentInstructions(user *store.Prefs, board bool) func() string {
 	return func() string {
 		var notes []string
 		if board {
 			notes = append(notes, ticketNote)
 		}
+		notes = append(notes, apiNote)
 		if gw := gateway.Active(); gw != nil {
 			if list, _ := gw.Secrets(); len(list) > 0 {
 				notes = append(notes, secretsNote)
@@ -181,6 +183,8 @@ func AgentInstructions(user *store.Prefs, board bool) func() string {
 // The Inbox holds the user's own short request; the board's scoper writes the
 // ticket from it, asking them, so a long one would do that early and unasked.
 const ticketNote = "This repository has a dv board of tickets. `dv ticket file \"title\"` files one into its Inbox, with the request on stdin; it waits there until the user moves it on. File only when the user asks you to, or after offering and they agree. Keep it small: the title and one to three plain sentences in the user's terms saying what they want and why, and a problem's cause if you found it. Don't add a fix or a design of your own, nor headings: the board's scoper and planner work out how, writing the full ticket from it later. `--label L` and `--after ID` give it labels and tickets it waits for, only those the user names. `dv ticket list` shows the board's tickets, `dv ticket show ID` prints one with its plan and where its work is, and `dv ticket update ID` changes one (`dv ticket -h` for these); update a ticket only when the user asks you to, never on your own."
+
+const apiNote = "When the user asks you to change dv itself - its settings, actions or snippets - or to run an action, message another session, or comment on the diff in dv, use `dv api`. `dv api routes` lists the routes and settings it has, with what each takes, and `dv api METHOD PATH [JSON]` calls one. Call only the routes `dv api routes` lists, and only through `dv api`: dv's other routes are not for public use, and calling them may corrupt dv's state or its sessions' work."
 
 // The model, seeing a placeholder, took it for a secret it must not repeat,
 // and refused what the user asked of it.

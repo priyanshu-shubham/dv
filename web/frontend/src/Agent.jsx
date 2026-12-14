@@ -1774,15 +1774,17 @@ export default function AgentView({
   // The box grows with what is written in it, to a point. Its card holds its
   // height while the box is measured: collapsed, the box would let the
   // conversation grow for a moment, and the view would slip off its end.
+  // Hidden, as the view is while another is shown, it would measure as
+  // nothing and keep that once shown: it is measured again then instead.
   useLayoutEffect(() => {
     const el = inputRef.current;
-    if (!el) return;
+    if (!el || !el.clientWidth) return;
     const card = el.parentElement;
     card.style.minHeight = card.offsetHeight + "px";
     el.style.height = "auto";
     el.style.height = Math.min(el.scrollHeight, 320) + "px";
     card.style.minHeight = "";
-  }, [draft, blank, readOnly, lost, phone && ask && drafts[ask.id]?.note]);
+  }, [draft, blank, readOnly, lost, active, phone && ask && drafts[ask.id]?.note]);
 
   const [dropping, setDropping] = useState(false);
   const [peekKey, setPeekKey] = useState(null); // the added thing whose text is shown under the chips

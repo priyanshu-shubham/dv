@@ -102,6 +102,9 @@ type Server struct {
 	threads   map[string]string      // by terminal, the Codex thread its action began
 	closing   bool
 
+	scheduling   sync.Once
+	stopSchedule chan struct{}
+
 	task bool // a hub's one-off task, which has no worktrees
 }
 
@@ -146,6 +149,7 @@ func Open(dir string, user *store.Prefs, notices *notify.Folder) (*Server, error
 		repo: repo, store: st, viewed: vw, prefs: prefs, user: user, index: ix,
 		permit: broker, agent: agent.New(repo.Root, broker, sessions), saved: sessions, notices: notices,
 		terms: term.New(repo.Root), stopNotices: func() {}, board: board, stopBoard: func() {},
+		stopSchedule: make(chan struct{}),
 	}
 	s.agent.Env = s.boardEnv
 	if s.drivesBoard() {
@@ -206,6 +210,7 @@ func (s *Server) CommentsPath() string { return s.store.Path() }
 
 // Close stops the Claude Code sessions dv is running, and its terminals.
 func (s *Server) Close() {
+	close(s.stopSchedule)
 	s.terms.Close()
 	s.stopCommands()
 	s.stopNotices()
@@ -366,6 +371,8 @@ func (s *Server) Handler(base string) http.Handler {
 
 	mux.HandleFunc("GET /api/prefs", Guarded(s.handlePrefs))
 	mux.HandleFunc("PATCH /api/prefs", Guarded(s.handleSetPref))
+	mux.HandleFunc("GET /api/settings", Guarded(s.handleReadSettings))
+	mux.HandleFunc("PATCH /api/settings", Guarded(s.handleWriteSetting))
 
 	mux.HandleFunc("GET /api/restart", Guarded(HandleRestart))
 	mux.HandleFunc("POST /api/restart", Guarded(HandleRestart))

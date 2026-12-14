@@ -61,6 +61,10 @@ func (s *Server) handleRunAction(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New("the action has no prompt"))
 		return
 	}
+	if isAgent(r) && a.Session == "" && !agentMode(a.Agent, a.Mode) {
+		writeErr(w, http.StatusForbidden, fmt.Errorf(modeRefused, a.Mode))
+		return
+	}
 	if a.Agent == "codex" && a.Session == "" {
 		if !codexInstalled() {
 			writeErr(w, http.StatusBadRequest, errors.New("Codex is not installed here"))
@@ -95,18 +99,27 @@ func (s *Server) handleRunAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.actionsMu.Lock()
-	if s.actions == nil {
-		s.actions = map[string]ranAction{}
-	}
-	s.actions[id] = ranAction{name: a.Name, close: a.Close && a.Session == ""}
-	s.actionsMu.Unlock()
-	if _, err := s.sendVia(id, "", a.Prompt, nil, ""); err != nil {
-		s.takeAction(id)
+	if err := s.sendAction(id, a); err != nil {
 		writeErr(w, http.StatusConflict, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"session": id})
+}
+
+// sendAction sends a's prompt to the session, remembering it was a's for the
+// notice of its turn, and to close the session after if a started it.
+func (s *Server) sendAction(session string, a actionRun) error {
+	s.actionsMu.Lock()
+	if s.actions == nil {
+		s.actions = map[string]ranAction{}
+	}
+	s.actions[session] = ranAction{name: a.Name, close: a.Close && a.Session == ""}
+	s.actionsMu.Unlock()
+	if _, err := s.sendVia(session, "", a.Prompt, nil, ""); err != nil {
+		s.takeAction(session)
+		return err
+	}
+	return nil
 }
 
 // startFor makes the session an action runs in, as it says: a model, effort

@@ -33,10 +33,11 @@ type Hub struct {
 	idleAfter time.Duration
 	stop      chan struct{}
 
-	mu     sync.Mutex
-	open   map[string]*review   // by slug
-	jobs   map[string]*job      // by id
-	usedAt map[string]time.Time // when each folder's use was last written down
+	mu         sync.Mutex
+	scheduling bool                 // the folders run their scheduled actions
+	open       map[string]*review   // by slug
+	jobs       map[string]*job      // by id
+	usedAt     map[string]time.Time // when each folder's use was last written down
 }
 
 type review struct {
@@ -197,6 +198,9 @@ func (h *Hub) review(slug string) (*review, error) {
 	}
 	if f.Task {
 		srv.MarkTask()
+	}
+	if h.scheduling {
+		srv.RunSchedules()
 	}
 	base := "/" + slug
 	rv := &review{srv: srv, handler: srv.Handler(base), asked: time.Now()}

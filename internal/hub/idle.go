@@ -1,8 +1,10 @@
 package hub
 
 import (
+	"os"
 	"time"
 
+	"dv/internal/server"
 	"dv/internal/store"
 )
 
@@ -63,6 +65,36 @@ func (h *Hub) StartKept() {
 			rv.srv.StartKept()
 		}
 	}
+}
+
+// RunSchedules has the folders run their scheduled actions, from the open
+// ones now to any let go, opened again whenever one of theirs is due.
+func (h *Hub) RunSchedules() {
+	h.mu.Lock()
+	h.scheduling = true
+	for _, rv := range h.open {
+		rv.srv.RunSchedules()
+	}
+	h.mu.Unlock()
+	go func() {
+		tick := time.NewTicker(time.Minute)
+		defer tick.Stop()
+		for {
+			for _, f := range h.folders.List() {
+				if fi, err := os.Stat(f.Path); err != nil || !fi.IsDir() {
+					continue
+				}
+				if h.opened(f.Slug) == nil && server.ScheduleDue(f.Path, h.user, time.Now()) {
+					h.review(f.Slug)
+				}
+			}
+			select {
+			case <-tick.C:
+			case <-h.stop:
+				return
+			}
+		}
+	}()
 }
 
 // asking marks a request to a folder's review under way, until the func it

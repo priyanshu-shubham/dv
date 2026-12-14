@@ -111,13 +111,14 @@ func run() error {
 		showVersion = flag.Bool("version", false, "print version and exit")
 	)
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "usage: dv [flags]\n       dv hub [-port n] [-host addr] [-no-open] [-auth key]\n       dv reset [-y]\n       dv comment <file>[:line[-end]] [message]\n       dv ticket <verb> [args]\n\n"+
+		fmt.Fprintf(flag.CommandLine.Output(), "usage: dv [flags]\n       dv hub [-port n] [-host addr] [-no-open] [-auth key]\n       dv reset [-y]\n       dv comment <file>[:line[-end]] [message]\n       dv ticket <verb> [args]\n       dv api routes | <METHOD> <path> [JSON]\n\n"+
 			"Review the current repository's diff in a browser (outside git, read the\n"+
 			"folder's files). hub serves many folders from one port, with a page to\n"+
 			"add, clone and open them. reset deletes the\n"+
 			"review's comments and viewed marks, to start it over. comment adds one\n"+
 			"to the review, for an agent to report what it found (dv comment -h).\n"+
-			"ticket files and reads the board's tickets (dv ticket -h).\n\nflags:\n")
+			"ticket files and reads the board's tickets (dv ticket -h). api is how an\n"+
+			"agent changes dv's settings and asks it things (dv api routes).\n\nflags:\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -138,6 +139,8 @@ func run() error {
 		return comment(*dir, flag.Args()[1:], os.Stdin)
 	case "ticket":
 		return ticket(flag.Args()[1:], os.Stdin)
+	case "api":
+		return api(flag.Args()[1:], os.Stdin)
 	case "claude":
 		return claude(flag.Args()[1:])
 	case "codex":
@@ -209,6 +212,7 @@ func run() error {
 	}
 	if !trial {
 		go srv.StartKept()
+		srv.RunSchedules()
 		go gitx.ClearMediaCache()
 	}
 	apps, stop := sendOn(notices, url)
@@ -315,7 +319,7 @@ func withNotices(h http.Handler, user *store.Prefs, notices *notify.Center, apps
 		mux.HandleFunc("POST /api/notify/push/test", server.Guarded(push.HandleTest))
 	}
 	mux.Handle("/", h)
-	return mux
+	return server.AgentGate(mux)
 }
 
 // hubPort is the hub's address, just under the ports lone dvs take.
@@ -378,6 +382,7 @@ func runHub(args []string) error {
 		fmt.Println(update.TrialMark + ln.Addr().String())
 	} else {
 		go h.StartKept()
+		h.RunSchedules()
 		go gitx.ClearMediaCache()
 	}
 	apps, stop := sendOn(notices, url)
