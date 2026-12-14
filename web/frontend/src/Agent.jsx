@@ -50,7 +50,7 @@ import {
 import { readPref, setPref, usePref } from "./prefs.js";
 import { slug } from "./boot.js";
 import {
-  AgentIcon, IconArrowUp, IconAsk, IconBack, IconBolt, IconBranch, IconChat, IconCheck, IconChevron, IconCopy, IconSplit, IconFold, IconUnfold, IconEdit, IconChevronDown, IconChevronUp, IconFile, IconForward, IconGrip, IconLock, IconMaximize, IconNewSession, IconOpenOut, IconPin, IconPlus, IconReply, IconStop,
+  AgentIcon, IconArrowUp, IconAsk, IconBack, IconBolt, IconBranch, IconChat, IconCheck, IconChevron, IconCopy, IconSplit, IconFold, IconUnfold, IconEdit, IconChevronDown, IconChevronUp, IconFile, IconForward, IconGrip, IconLock, IconMaximize, IconNewSession, IconOpenOut, IconPanelFold, IconPin, IconPlus, IconReply, IconStop,
   IconTemporary,
   IconTrash,
   IconUndo, IconX,
@@ -629,7 +629,7 @@ export default function AgentView({
   id, session, agents, modes: allModes, root, view, contextLines, wrap, threads, attached,
   onAttach, onDetach, onClearAttached, onRestoreAttached, onJump, onComment, onThreadAction, onSymbol, onOpenFile, onReview,
   requests, hooks, onHooks, onSelect, onNew, onStart, onStartAdded, temporaryNew, onTemporaryNew, onClose, task = false, onChanged, reveal, boxFocus, offline, active = true,
-  docked = false, startAs, sendNow, askPrompts, onEndAsk, onAskToAgent, onHide, phone = null, replies = false, empty,
+  docked = false, startAs, sendNow, askPrompts, onEndAsk, onAskToAgent, onHide, onLive, askAs, onAskAs, lookingBack, phone = null, replies = false, empty,
   // Off beside a page whose way back is Esc, which here stops a turn: the box
   // isn't focused as the session opens, and Esc is this view's only within it.
   takeFocus = true,
@@ -857,6 +857,10 @@ export default function AgentView({
   const shellRunning = !!live?.shell && !live.shell.error && !live.shell.stopped;
   // Only waiting on its background work, its turn is over and a message starts the next.
   const busy = ((!!live?.busy && !live.waiting) || shellRunning) && !lost;
+  const backgrounded = !!live?.waiting && !lost;
+  useEffect(() => {
+    if (!lost) onLive?.(live && { busy, waiting: backgrounded });
+  }, [busy, backgrounded, !live, lost]);
   // Code added from a conversation goes with that conversation's next message,
   // whichever session Diff and Files are adding to.
   const attachTarget = useMemo(
@@ -1876,7 +1880,7 @@ export default function AgentView({
   );
   const peeked = attached.find((a) => a.key === peekKey);
   const showSent = (a) => () => setPeekKey((k) => (k === a.key ? null : a.key));
-  const attachedRow = (attached.length > 0 || images.length > 0 || uploadsHere.length > 0) && (
+  const attachedRow = (attached.length > 0 || images.length > 0 || uploadsHere.length > 0 || lookingBack) && (
     <>
     <div className={cx("agent-attached", (command || shell) && "held")}>
       {images.map((img) => (
@@ -1904,6 +1908,14 @@ export default function AgentView({
           />
         );
       })}
+      {lookingBack && (
+        <span className="agent-chip looking off" title="Left out of your message: click to put it back">
+          <button className="agent-chip-label" onClick={lookingBack.onBack}>
+            <IconPlus size={9} /> <span className="dim">Looking at </span>
+            {lookingBack.label}
+          </button>
+        </span>
+      )}
       {uploadsHere.map((u) => (
         <span className="agent-chip adding" key={u.key} title={`Saving ${u.name} into the folder`}>
           <span className="agent-chip-label">{u.name}</span>
@@ -2395,6 +2407,15 @@ export default function AgentView({
               {id && (
                 <button className="ghost" onClick={onAskToAgent} title="Open in the Agent view, as a session in the list">
                   <IconOpenOut size={13} />
+                </button>
+              )}
+              {onAskAs && (
+                <button
+                  className="ghost"
+                  onClick={() => onAskAs(askAs === "dialog" ? "panel" : "dialog")}
+                  title={askAs === "dialog" ? "Dock beside the page" : "Open as a dialog (Alt+K)"}
+                >
+                  {askAs === "dialog" ? <IconPanelFold size={13} /> : <IconMaximize size={13} />}
                 </button>
               )}
               {onHide && (
@@ -4239,6 +4260,7 @@ function ToolBody({ item, session, root, onOpenFile }) {
   }, [session, item.toolId, !!r]);
 
   const tool = item.tool;
+  if (tool === "AskUserQuestion" && r?.detail?.answers && input.questions) return <AskedAnswers questions={input.questions} detail={r.detail} />;
   return (
     <>
       {tool === "Bash" || tool === "PowerShell" ? (
@@ -4263,6 +4285,63 @@ function ToolBody({ item, session, root, onOpenFile }) {
         </>
       )}
     </>
+  );
+}
+
+// AskedAnswers is a question call once answered, as it was asked: each
+// option, the ones picked ticked, then anything written in and the note.
+function AskedAnswers({ questions, detail }) {
+  return (
+    <div className="prompt-answered">
+      {questions.map((q) => {
+        // Picked labels and written text come joined by ", ", so a label is
+        // picked if it is one of the answer's parts; what's left was written.
+        let rest = `, ${detail.answers[q.question] || ""}, `;
+        const picked = new Set();
+        for (const o of q.options || []) {
+          if (rest.includes(`, ${o.label}, `)) {
+            picked.add(o.label);
+            rest = rest.replace(`, ${o.label}, `, ", ");
+          }
+        }
+        const written = rest.slice(2, -2).trim();
+        const note = detail.notes?.[q.question];
+        return (
+          <div key={q.question} className="prompt-answer">
+            <div className="prompt-question">
+              {q.header && <span className="tag-generated">{q.header}</span>} {q.question}
+            </div>
+            <div className="prompt-list">
+              {(q.options || []).map((o, i) => (
+                <div key={o.label} className={cx("palette-row", "prompt-option", "choice", picked.has(o.label) && "picked")}>
+                  <span className="badge">{picked.has(o.label) ? "✓" : i + 1}</span>
+                  <span className="prompt-choice">
+                    <span className="label">{o.label}</span>
+                    {o.description && <span className="prompt-choice-desc">{o.description}</span>}
+                  </span>
+                </div>
+              ))}
+              {written && (
+                <div className="palette-row prompt-option choice picked">
+                  <span className="badge">✓</span>
+                  <span className="prompt-choice">
+                    <span className="label">{written}</span>
+                  </span>
+                </div>
+              )}
+              {note && (
+                <div className="palette-row prompt-option choice">
+                  <span className="badge">⇥</span>
+                  <span className="prompt-choice">
+                    <span className="label">Note: {note}</span>
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 

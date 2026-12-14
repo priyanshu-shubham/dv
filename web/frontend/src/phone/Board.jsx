@@ -11,7 +11,7 @@ import { readImage } from "../Agent.jsx";
 import { useLookedAt } from "../looked.js";
 import { askerOf, useQuickAnswer } from "../quickAnswer.js";
 import {
-  allLabels, byPriority, canView, cardState, commitRev, countSlices, createTicket, daysLeft, Doc, dueText, earlyMove, firstView, Foot, hasLabel, isQuiet, LABEL, LabelEditor, needOf, needsYou, NothingNote, parseGuide, Parts, PRBadge, PriorityMark, Related, ROLE_NAME, SendBack, STAGE_VIEW, stageAgents, STAGES, StateGlyph, Suggested, toggleLabel, useBoard, useReviewName, useTicket, WaitAge, worktreeAt,
+  allLabels, byPriority, canView, cardState, commitRev, countSlices, createTicket, daysLeft, Doc, dueText, earlyMove, firstView, Foot, hasLabel, isQuiet, LABEL, LabelEditor, needOf, needsYou, NothingNote, parseGuide, Parts, PRBadge, PriorityMark, Related, ROLE_NAME, SendBack, STAGE_VIEW, stageAgents, STAGES, StateGlyph, Suggested, toggleLabel, undoing, useBoard, useReviewName, useTicket, WaitAge, worktreeAt,
 } from "../Board.jsx";
 import { useBack } from "./back.js";
 import { Icon } from "./icons.jsx";
@@ -93,9 +93,9 @@ export default function PhoneBoard({ shown, ticket, onTicketTaken, models, reque
       ),
     [load],
   );
-  const move = (id, stage) => {
+  const move = (id, stage, undo) => {
     const t = byId[id];
-    if (ORDER[stage] < ORDER[t.stage] && stage !== "inbox") return setBack({ id, stage });
+    if (undo || (ORDER[stage] < ORDER[t.stage] && stage !== "inbox")) return setBack({ id, stage });
     const early = earlyMove(t, stage);
     if (early && !confirm(early)) return;
     return act(api.moveTicket(id, stage, "", !!early));
@@ -189,6 +189,7 @@ export default function PhoneBoard({ shown, ticket, onTicketTaken, models, reque
         <SendBack
           id={back.id}
           stage={back.stage}
+          {...undoing(byId[back.id], back.stage)}
           onClose={() => setBack(null)}
           onSend={(note) => {
             setBack(null);
@@ -514,7 +515,7 @@ function All({ rows, tickets, loaded, onOpen }) {
             <span className="p-row-title">{t.title}</span>
             {s && !t.archived && (
               <span className={cx("p-row-sub p-board-state", s.kind)}>
-                <StateGlyph kind={s.kind} need={needOf(t, s)} />
+                <StateGlyph kind={s.kind} need={needOf(t, s)} sliced={s.sliced} />
                 {s.text}
               </span>
             )}

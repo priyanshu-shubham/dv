@@ -2869,73 +2869,84 @@ function RestartRow({ working, update }) {
 export const NO_SNIPPETS = [];
 export const snippetName = (s) => s.replace(/[^A-Za-z0-9_-]/g, "");
 
-// SnippetSettings is the text a ; in the message box puts in by name.
+let snippetKey = 0;
+// Only a named one with text is kept, the first of a name.
+const keptSnippets = (rows) => {
+  const seen = new Set();
+  return rows.filter((r) => r.name && r.text.trim() && !seen.has(r.name) && seen.add(r.name)).map(({ name, text }) => ({ name, text }));
+};
+
+// SnippetSettings is the text a ; in the message box puts in by name. It
+// saves as it's typed: Settings can close on Escape with no blur to save on.
 function SnippetSettings({ snippets = NO_SNIPPETS, onChange }) {
-  const [adding, setAdding] = useState({ name: "", text: "" });
-  const save = (list) => onChange({ snippets: list.length ? list : undefined });
-  const add = () => {
-    if (!adding.name || !adding.text.trim()) return;
-    save([...snippets.filter((s) => s.name !== adding.name), adding]);
-    setAdding({ name: "", text: "" });
+  const [rows, setRows] = useState(() => snippets.map((s) => ({ ...s, key: ++snippetKey })));
+  const [fresh, setFresh] = useState(null);
+  const saved = useRef(JSON.stringify(snippets));
+  const latest = useRef(rows);
+  latest.current = rows;
+  const change = useRef(onChange);
+  change.current = onChange;
+  const save = () => {
+    const out = keptSnippets(latest.current);
+    const s = JSON.stringify(out);
+    if (s === saved.current) return;
+    saved.current = s;
+    change.current({ snippets: out.length ? out : undefined });
   };
-  const row = (s, i) => (
-    <div key={s.name + i} className="snippet-row">
-      <input
-        className="snippet-name"
-        defaultValue={s.name}
-        aria-label="Name"
-        onInput={(e) => (e.target.value = snippetName(e.target.value))}
-        onBlur={(e) => e.target.value && e.target.value !== s.name && save(snippets.with(i, { ...s, name: e.target.value }))}
-        onKeyDown={(e) => e.stopPropagation()}
-      />
-      <textarea
-        rows={2}
-        defaultValue={s.text}
-        aria-label="Text"
-        onBlur={(e) => e.target.value.trim() && e.target.value !== s.text && save(snippets.with(i, { ...s, text: e.target.value }))}
-        onKeyDown={(e) => e.stopPropagation()}
-      />
-      <button className="ghost" title="Remove this snippet" onClick={() => save(snippets.filter((_, j) => j !== i))}>
-        <IconX size={12} />
-      </button>
-    </div>
-  );
+  useEffect(() => {
+    const t = setTimeout(save, 400);
+    return () => clearTimeout(t);
+  }, [rows]);
+  useEffect(() => save, []);
+  const set = (key, patch) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  const add = () => {
+    const key = ++snippetKey;
+    setRows((rs) => [...rs, { name: "", text: "", key }]);
+    setFresh(key);
+  };
+  const taken = (r, i) => rows.findIndex((o) => o.name === r.name) < i;
+  const stop = (e) => e.stopPropagation();
   return (
-    <>
-      <div className="settings-row snippets-head">
-        <div className="settings-text">
-          <div>Snippets</div>
-          <div className="settings-note">Text you put in a message by name: type ; and pick one, or keep typing its name to narrow the list.</div>
-        </div>
+    <div className="settings-row snippets-head">
+      <div className="settings-text">
+        <div>Snippets</div>
+        <div className="settings-note">Text you put in a message by name: type ; and pick one, or keep typing its name to narrow the list.</div>
       </div>
       <div className="snippet-list">
-        {snippets.map(row)}
-        <div className="snippet-row">
-          <input
-            className="snippet-name"
-            value={adding.name}
-            placeholder="name"
-            aria-label="Name"
-            onChange={(e) => setAdding({ ...adding, name: snippetName(e.target.value) })}
-            onKeyDown={(e) => e.stopPropagation()}
-          />
-          <textarea
-            rows={2}
-            value={adding.text}
-            placeholder="What it puts in the message"
-            aria-label="Text"
-            onChange={(e) => setAdding({ ...adding, text: e.target.value })}
-            onKeyDown={(e) => {
-              e.stopPropagation();
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) add();
-            }}
-          />
-          <button className="ghost" title="Add it" disabled={!adding.name || !adding.text.trim()} onClick={add}>
-            <IconPlus size={12} />
-          </button>
-        </div>
+        {rows.map((r, i) => (
+          <div key={r.key} className="snippet">
+            <div className="snippet-top">
+              <span className="snippet-semi">;</span>
+              <input
+                className="snippet-name"
+                value={r.name}
+                placeholder="name"
+                aria-label="Name"
+                autoFocus={r.key === fresh}
+                onChange={(e) => set(r.key, { name: snippetName(e.target.value) })}
+                onKeyDown={stop}
+              />
+              {r.name && taken(r, i) &&<span className="snippet-warn">Another snippet has this name</span>}
+              <button className="ghost snippet-x" title="Remove this snippet" onClick={() => setRows((rs) => rs.filter((o) => o.key !== r.key))}>
+                <IconX size={12} />
+              </button>
+            </div>
+            <textarea
+              rows={Math.min(10, r.text.split("\n").length)}
+              value={r.text}
+              placeholder="What it puts in the message"
+              aria-label="Text"
+              onChange={(e) => set(r.key, { text: e.target.value })}
+              onKeyDown={stop}
+            />
+          </div>
+        ))}
+        <button className="ghost snippet-add" onClick={add}>
+          <IconPlus size={12} />
+          Add snippet
+        </button>
       </div>
-    </>
+    </div>
   );
 }
 
@@ -2996,6 +3007,7 @@ export function HelpOverlay({ onClose }) {
         [`${modKey}+K`, `Search definitions and text (also ${modKey}+Shift+F)`],
         ["Alt+A", `Run an action (also ${modKey}+Shift+P, where the browser allows it)`],
         ["Alt+P", "Your pad, from the message box too; from the pad, back to where you were"],
+        ["Alt+K", "Ask in a dialog over the page, from the message box too; again to put it away"],
         [`${modKey}+F`, "Find in the page; Enter and Shift+Enter (or F3) step through matches"],
         [",", "Settings"],
         ...(boot.base

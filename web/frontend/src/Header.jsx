@@ -5,7 +5,7 @@ import { blockedNote, BranchText, branchRows, fetchNote, openWorktree, rowHint, 
 import { cx, modKey, useCopy, useDismiss } from "./util.js";
 import { HubMark } from "./Machine.jsx";
 import {
-  IconAsk, IconBack, IconBell, IconBoard, IconBolt, IconBranch, IconCheck, IconChevronDown, IconCommit, IconDiff, IconDownload, IconFile, IconPin,
+  IconAsk, IconBack, IconBell, IconBoard, IconBolt, IconBranch, IconCheck, IconChevronDown, IconCommit, IconCopy, IconDiff, IconDownload, IconFile, IconPin,
   IconPlus, IconSearch, IconSettings, IconShell, IconSpark, IconUndo,
 } from "./icons.jsx";
 
@@ -225,13 +225,20 @@ function HeadRef({ meta, onFinish, onLog }) {
 // followed as the work moves. Any other scope is a pin.
 export const AUTO = { kind: "auto", rev: "" };
 
+// What the Ask conversation did while put away, told on its button.
+const ASK_DOT = {
+  asking: " - it is waiting on you",
+  done: " - it answered since you looked",
+  busy: " - it is still working",
+};
+
 // The bar names the repository in its middle, and holds what is compared and
 // the tools at its right; how the page is drawn is in Settings. Which mode the
 // page is in is the sidebar's, at the top of the list that mode fills. A phone
 // has its own app (phone/Phone.jsx) instead.
 export default function Header({
   meta, folder, mode, scope, resolvedScope, onScope, onSearch, onSettings, waiting, arrived, onBell, bellOn,
-  askOn, onAsk, settingsDot = {}, pr, onActions, onCloseTask, onFinishWorktree, onLog, onReviewPR, settings,
+  askOn, askDot, onAsk, settingsDot = {}, pr, onActions, onCloseTask, onFinishWorktree, onLog, onReviewPR, settings,
 }) {
   const agent = mode === "agent";
   return (
@@ -283,9 +290,15 @@ export default function Header({
         </button>
       )}
       {onAsk && (
-        <button className={cx("icon", "ask-toggle", askOn && "on")} aria-pressed={askOn} onClick={onAsk} title="Ask about what you are looking at">
+        <button
+          className={cx("icon", "ask-toggle", askOn && "on")}
+          aria-pressed={askOn}
+          onClick={onAsk}
+          title={`Ask about what you are looking at (Alt+K over the page)${ASK_DOT[askDot] || ""}`}
+        >
           <IconAsk size={16} />
           <span className="ask-label">Ask</span>
+          {askDot && <span className={cx("ask-dot", askDot)} />}
         </button>
       )}
       <button className="icon" onClick={onActions} title="Actions (Alt+A)">
@@ -453,6 +466,7 @@ function ScopePicker({ scope, resolved, meta, pr, mode, onScope, onReviewPR }) {
   const [open, setOpen] = useState(false);
   const [custom, setCustom] = useState(scope.kind === "custom" ? scope.rev : "");
   const [wouldShow, setWouldShow] = useState("");
+  const [copied, copy] = useCopy(custom.trim());
   const ref = useRef(null);
   const auto = scope.kind === "auto";
   const code = mode === "code";
@@ -477,6 +491,11 @@ function ScopePicker({ scope, resolved, meta, pr, mode, onScope, onReviewPR }) {
       window.removeEventListener("keydown", onKey, true);
     };
   }, [open]);
+
+  // The field opens on what's pinned, to copy or edit.
+  useEffect(() => {
+    if (open && scope.kind === "custom") setCustom(scope.rev);
+  }, [open, scope.kind, scope.rev]);
 
   // The branch's own commits, each to be shown alone.
   const [commits, setCommits] = useState(null); // { base, commits }
@@ -508,6 +527,9 @@ function ScopePicker({ scope, resolved, meta, pr, mode, onScope, onReviewPR }) {
     ? readingLabel(scope, resolved)
     : resolved?.label || PRESETS.find((p) => p.kind === scope.kind)?.label || scope.rev || scope.kind;
 
+  // A range's base gives way before the side being read.
+  const range = /^(.+?)(\.\.\.?)(.+)$/.exec(label);
+
   const worktree = auto || !resolved?.newAt;
   const against = resolved?.picked === "branch" || scope.kind === "branch" ? base : resolved?.oldAt;
   const branchRev = (b) => (base && b !== base ? `${base}...${b}` : b);
@@ -522,7 +544,15 @@ function ScopePicker({ scope, resolved, meta, pr, mode, onScope, onReviewPR }) {
         aria-expanded={open}
         title={[resolved?.desc, auto ? "follows your work" : "pinned for this tab"].filter(Boolean).join(" - ")}
       >
-        <span>{label}</span>
+        {range ? (
+          <span className="scope-range">
+            <span className="scope-from">{range[1]}</span>
+            {range[2]}
+            <span>{range[3]}</span>
+          </span>
+        ) : (
+          <span className="scope-text">{label}</span>
+        )}
         {!auto && <IconPin size={12} className="pin" />}
         <IconChevronDown size={12} />
       </button>
@@ -629,6 +659,11 @@ function ScopePicker({ scope, resolved, meta, pr, mode, onScope, onReviewPR }) {
               onChange={(e) => setCustom(e.target.value)}
               onKeyDown={(e) => e.stopPropagation()}
             />
+            {custom.trim() && (
+              <button className="mini" type="button" title={copied ? "Copied" : `Copy ${custom.trim()}`} onClick={copy}>
+                {copied ? <IconCheck size={12} /> : <IconCopy size={12} />}
+              </button>
+            )}
             <button className="primary" type="submit" disabled={!custom.trim()}>
               Go
             </button>

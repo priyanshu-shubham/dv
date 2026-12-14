@@ -197,7 +197,9 @@ type Round struct {
 	// in favour of a full one.
 	Escalated string   `json:"escalated,omitempty"`
 	Templates []string `json:"templates"`
-	Model     string   `json:"model,omitempty"`
+	// Note is what the reader asked of the round's reviewers, starting it.
+	Note  string `json:"note,omitempty"`
+	Model string `json:"model,omitempty"`
 	Session   string   `json:"session,omitempty"` // the lead reviewer's, fresh each round; it writes the guide
 	// Reviews are the round's reviewers, one per focus, working side by side;
 	// the first is the lead. A round from before had one, for every focus.

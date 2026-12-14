@@ -55,8 +55,17 @@ export function ModelPicker({ label, models, model, efforts, effort, onPick, usu
   const room = useRoom(open, ref);
   const levels = useMemo(() => [...new Set(models.map((m) => m.efforts?.join(" ")).filter(Boolean))], [models]);
   return (
-    <div className="model-menu" ref={ref}>
-      <button className={cx("mini", className)} onClick={() => setOpen((o) => !o)} title="Model and effort">
+    // Open, Esc is the menu's, not the dialog's or the session's it sits in.
+    <div
+      className="model-menu"
+      ref={ref}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || !open) return;
+        e.stopPropagation();
+        setOpen(false);
+      }}
+    >
+      <button className={cx("mini", className)} aria-expanded={open} onClick={() => setOpen((o) => !o)} title="Model and effort">
         {label}
         {effort && <span className="composer-effort">{EFFORTS[effort] || effort}</span>}
         <IconChevronDown size={10} />
@@ -132,8 +141,9 @@ export function useRoom(open, ref, down = false) {
   const [room, setRoom] = useState(null);
   useLayoutEffect(() => {
     if (!open) return;
-    // A dialog cuts off what reaches past it, as a short one's foot would a menu.
-    const pane = ref.current.closest(".agent-pane, .settings-body, .board-doc-body, .p-ticket-scroll, .modal")?.getBoundingClientRect() || { top: 0, bottom: window.innerHeight };
+    // A dialog cuts off what reaches past it, as a short one's foot would a
+    // menu, unless it lets its menus out.
+    const pane = ref.current.closest(".agent-pane, .settings-body, .board-doc-body, .p-ticket-scroll, .modal:not(.menus-out)")?.getBoundingClientRect() || { top: 0, bottom: window.innerHeight };
     const h = ref.current.querySelector(".model-list").scrollHeight;
     setRoom(menuRoom(ref.current.getBoundingClientRect(), h, pane.top, pane.bottom, down));
   }, [open]);

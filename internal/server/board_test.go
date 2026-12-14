@@ -129,6 +129,76 @@ func TestAPlanBuiltSliceBySlice(t *testing.T) {
 	}
 }
 
+// TestSlicingUndoneBackInPlan: sent back to Plan, a sliced ticket loses the
+// slices not yet merged, a started one's worktree and branch too; a merged one
+// stays, its work in the branch, and isn't taken for a part after.
+func TestSlicingUndoneBackInPlan(t *testing.T) {
+	r := newTrunkRepo(t)
+	s := r.s
+	parent := r.ticketOn("services", "plan", "", "")
+	s.board.Update(parent.ID, func(x *store.Ticket) error { x.Sessions = map[string]string{rolePlanner: plannerID}; return nil })
+	s.board.SaveDoc(parent.ID, "plan", "## Slices\n### 1. Deploy\nA.\n\n### 2. Restart\nB.\n\n### 3. Roll back\nC.\n")
+	if _, err := s.sliceUp(parent.ID); err != nil {
+		t.Fatal(err)
+	}
+	kids := s.slicesOf(parent)
+	s.board.Update(kids[0].ID, func(x *store.Ticket) error { x.Stage = "merged"; return nil })
+	s.startSlices(s.ticketViews())
+	second, _ := s.board.Get(kids[1].ID)
+	if second.Worktree == "" {
+		t.Fatal("the second slice didn't start")
+	}
+
+	s.moveTicket(parent.ID, "plan", "") // telling the absent planner fails; the move stands
+	parent, _ = s.board.Get(parent.ID)
+	left := s.slicesOf(parent)
+	if parent.Stage != "plan" || parent.Sliced || len(left) != 1 || left[0].ID != kids[0].ID {
+		t.Fatalf("unsliced: %+v\nslices left: %+v", parent, left)
+	}
+	if _, err := os.Stat(second.Worktree); err == nil {
+		t.Fatal("the started slice's worktree is left")
+	}
+	if r.git(r.s.repo.Root, "branch", "--list", second.Branch) != "" {
+		t.Fatal("the started slice's branch is left")
+	}
+	if s.hasChildren(parent.ID) {
+		t.Fatal("the merged slice counts as a part")
+	}
+}
+
+// TestSplitUndoneInScope: an approved split is undone while no part is merged,
+// merging or has a pull request open; its parts go, with what they hold.
+func TestSplitUndoneInScope(t *testing.T) {
+	r := newTrunkRepo(t)
+	s := r.s
+	parent, _ := s.board.Add(store.Ticket{Title: "Workspaces", Stage: "scope", Split: true, Sessions: map[string]string{roleScope: "scoper"}})
+	one, _ := s.board.Add(store.Ticket{Title: "Volumes", Parent: parent.ID, Stage: "build", Sliced: true})
+	slice, _ := s.board.Add(store.Ticket{Title: "Attach", Parent: one.ID, Slice: 1, Stage: "build"})
+	two, _ := s.board.Add(store.Ticket{Title: "Quotas", Parent: parent.ID, Stage: "plan", After: []string{one.ID}})
+
+	for _, c := range []func(x *store.Ticket){
+		func(x *store.Ticket) { x.Stage = "merged" },
+		func(x *store.Ticket) { x.Merging = true },
+		func(x *store.Ticket) { x.PR = 7 },
+	} {
+		s.board.Update(two.ID, func(x *store.Ticket) error { c(x); return nil })
+		if _, err := s.moveTicket(parent.ID, "scope", ""); err == nil {
+			t.Fatal("undid a split with a part merged, merging or in a pull request")
+		}
+		s.board.Update(two.ID, func(x *store.Ticket) error { x.Stage, x.Merging, x.PR = "plan", false, 0; return nil })
+	}
+
+	s.moveTicket(parent.ID, "scope", "")
+	if parent, _ = s.board.Get(parent.ID); parent.Split || parent.Stage != "scope" {
+		t.Fatalf("still split: %+v", parent)
+	}
+	for _, id := range []string{one.ID, slice.ID, two.ID} {
+		if _, err := s.board.Get(id); err == nil {
+			t.Fatalf("%s is left", id)
+		}
+	}
+}
+
 // TestASliceAsksItsPlansPlanner: a slice's builder asks the planner of the
 // plan it comes from, whose revised plan reaches the slices not yet merged,
 // keeping their numbers, and whose answer goes back to that builder.
@@ -2067,18 +2137,18 @@ func TestAnsweringTheReaderWithoutNewCodeNeedsNoReviewer(t *testing.T) {
 }
 
 // TestAPlanIsWrittenInSlicesTheBuilderCommitsOneByOne: the planner writes
-// the build order as slices with folded layers, its reviewer checks the order
+// the build order as a few slices, its reviewer checks the order
 // and the writing, and the builder commits each slice on its own.
 func TestAPlanIsWrittenInSlicesTheBuilderCommitsOneByOne(t *testing.T) {
 	tk := store.Ticket{ID: "CAS-1", Title: "Services", Branch: "cas-1"}
 	for _, scoped := range []bool{false, true} {
 		p := planPrompt(prompts{}, tk, "origin/main", "", "the ticket", "", scoped)
-		for _, want := range []string{"## Components", "## How they fit", "## Decisions", "## Slices", "<details><summary>For the builder</summary>", "Finish a thread before starting the next", "read on its own", "one line saying what it will do is the whole plan"} {
+		for _, want := range []string{"## Components", "## How they fit", "## Contracts", "## Traps", "## Decisions", "## Slices", "<details><summary>Evidence</summary>", "Usually 2 to 6", "read on its own", "one line saying what it will do is the whole plan"} {
 			if !strings.Contains(p, want) {
 				t.Errorf("the plan prompt (scoped %v) lacks %q", scoped, want)
 			}
 		}
-		if strings.Contains(p, "## Shapes") {
+		if strings.Contains(p, "## Shapes") || strings.Contains(p, "For the builder") {
 			t.Error("the plan prompt still asks for the old sections")
 		}
 	}
@@ -2091,9 +2161,9 @@ func TestAPlanIsWrittenInSlicesTheBuilderCommitsOneByOne(t *testing.T) {
 	if p := buildPrompt(prompts{}, tk, "origin/main"); !strings.Contains(p, "one commit per slice") {
 		t.Error("the builder isn't told to commit slice by slice")
 	}
-	// The scoper's ticket: what the reader confirms, and folded what the planner needs.
-	if p := scopePrompt(prompts{}, tk, "origin/main", ""); !strings.Contains(p, "## What changes") || !strings.Contains(p, "<details><summary>For the planner</summary>") || !strings.Contains(p, "### Decided with the reader") || strings.Contains(p, "150-400 words") {
-		t.Error("the scoper isn't asked for the short ticket with the planner's part folded")
+	// Nothing the later agents follow is folded away from the reader.
+	if p := scopePrompt(prompts{}, tk, "origin/main", ""); !strings.Contains(p, "## What changes") || !strings.Contains(p, "## Acceptance criteria") || strings.Contains(p, "<details>") || strings.Contains(p, "Decided with the reader") || strings.Contains(p, "150-400 words") {
+		t.Error("the scoper isn't asked for a short ticket with nothing folded")
 	}
 	if p := planReviewPrompt(prompts{}, tk, "origin/main", "", "t", "the plan"); !strings.Contains(p, "No edge case is missed") || !strings.Contains(p, "ready for production") {
 		t.Error("the plan reviewer doesn't check edge cases and readiness for production")

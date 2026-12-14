@@ -1,5 +1,7 @@
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { cx, isTyping, listFilter, LRM, statusLabel, statusLetter } from "./util.js";
+import { useLayer } from "./Overlays.jsx";
 import { ancestorsOf, buildTree, dirPaths, ignoredDirs, visibleRows } from "./tree.js";
 import { AttachButton, ThreadList } from "./Threads.jsx";
 import { SidePanes, usageItem, usePadItem } from "./Panes.jsx";
@@ -431,6 +433,25 @@ export function AskPanel({ ask, widthVar, onWidth, onClose }) {
       />
       {ask}
     </aside>
+  );
+}
+
+// AskDialog is the same conversation over the page, for when there is no room
+// to keep it beside. Not the overlays' Modal, whose Esc would beat the message
+// box's own: there Esc takes back what was sent, or stops the turn.
+export function AskDialog({ ask, onClose }) {
+  const ref = useRef(null);
+  useLayer(ref, 100);
+  return createPortal(
+    <div
+      className="backdrop centred ask-backdrop"
+      ref={ref}
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+      onKeyDown={(e) => e.key === "Escape" && !isTyping(e.target) && onClose()}
+    >
+      <div className="modal ask-dialog">{ask}</div>
+    </div>,
+    document.body,
   );
 }
 

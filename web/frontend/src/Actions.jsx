@@ -416,7 +416,7 @@ export function AskSettings() {
   return (
     <>
       <div className="settings-note">
-        Ask answers questions about the code you are reading in the side panel, without leaving it: pick lines or a file and use <IconAsk size={11} />{" "}
+        Ask answers questions about the code you are reading, beside it or over it, without leaving it: pick lines or a file and use <IconAsk size={11} />{" "}
         beside Send. New questions join the same conversation, which stays out of the session list, and each repository keeps its own until you start a new one.
       </div>
       <div className="settings-row">
@@ -435,6 +435,16 @@ export function AskSettings() {
         />
       </div>
       <Setting label="Mode" note="Ask before edits keeps a question from changing the code you are reviewing." value={ask.mode} onPick={(mode) => edit({ mode })} choices={modesFor(ask.agent)} />
+      <Setting
+        label="Opens"
+        note="Where the Ask button and a question from the code bring it up. Alt+K always opens the dialog, and either one moves to the other from its corner."
+        value={!!ask.dialog}
+        onPick={(dialog) => edit({ dialog: dialog || undefined })}
+        choices={[
+          [false, "Beside the page"],
+          [true, "In a dialog"],
+        ]}
+      />
       <div className="settings-row">
         <div className="settings-text">
           <div>Prompts</div>

@@ -102,6 +102,10 @@ type Detail struct {
 	// Background names the task a call left running, whose result so far
 	// only says it started.
 	Background string `json:"background,omitempty"`
+	// AskUserQuestion's, by question: the answer as Claude was told it, and
+	// any note the reader added to it.
+	Answers map[string]string `json:"answers,omitempty"`
+	Notes   map[string]string `json:"notes,omitempty"`
 }
 
 // Task is the end of a call's background work.
@@ -981,6 +985,11 @@ type toolUseResult struct {
 	AgentID    string `json:"agentId"`
 	Resumed    string `json:"resumedAgentId"` // SendMessage's, to a finished agent
 	Stopped    string `json:"task_id"`        // TaskStop's
+
+	Answers     map[string]string `json:"answers"`
+	Annotations map[string]struct {
+		Notes string `json:"notes"`
+	} `json:"annotations"`
 }
 
 // A failed call's record is only its error as a string, which the result's
@@ -1014,6 +1023,17 @@ func (r *toolUseResult) detail() *Detail {
 		return &Detail{Results: &n}
 	case r.Async && r.AgentID != "":
 		return &Detail{Background: r.AgentID}
+	case r.Answers != nil:
+		d := &Detail{Answers: r.Answers}
+		for q, a := range r.Annotations {
+			if a.Notes != "" {
+				if d.Notes == nil {
+					d.Notes = map[string]string{}
+				}
+				d.Notes[q] = a.Notes
+			}
+		}
+		return d
 	}
 	return nil
 }

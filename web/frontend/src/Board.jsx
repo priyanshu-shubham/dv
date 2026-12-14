@@ -13,7 +13,7 @@ import { Modal, OFF_ON, Setting } from "./Overlays.jsx";
 import { MarkdownDocument, MarkdownPreview } from "./Preview.jsx";
 import { ModelPicker, Picker, prettyModel, useModelMenu } from "./Picker.jsx";
 import { filesIn, readImage, Shown } from "./Agent.jsx";
-import { IconArchive, IconAsk, IconBack, IconBranch, IconCheck, IconDiff, IconChevron, IconChevronDown, IconFilter, IconLock, IconOpenOut, IconPanelFold, IconPanelOpen, IconPlus, IconSearch, IconTask, IconTaskDone, IconTrash, IconUndo, IconX, IconEdit } from "./icons.jsx";
+import { IconArchive, IconAsk, IconBack, IconBranch, IconCheck, IconDiff, IconChevron, IconChevronDown, IconFilter, IconLayers, IconLock, IconOpenOut, IconPanelFold, IconPanelOpen, IconPlus, IconSearch, IconTask, IconTaskDone, IconTrash, IconUndo, IconX, IconEdit } from "./icons.jsx";
 
 // The board: a repository's tickets, each taken from a rough request through
 // scope, plan, build and review to a merged pull request, with an agent at
@@ -85,6 +85,14 @@ export function useBoard(active) {
   return [board, load, error];
 }
 
+// short is the state beside its glyph where room is tight, the glyph saying
+// what text spells out.
+const waitsFor = (t) => ({ kind: "blocked", text: `Waits for ${t.blocked.join(", ")}`, short: t.blocked.join(", ") });
+const waitsOn = (kids, noun, done) => {
+  const n = kids.filter((k) => k.stage === "merged").length;
+  return { kind: "split", text: `Waits for ${kids.length} ${noun} · ${n} ${done}`, short: `${n}/${kids.length}`, kids, sliced: noun === "slices" };
+};
+
 // cardState is the one line a card says of where its ticket is, and whether
 // that waits on the reader.
 export function cardState(t, byId) {
@@ -92,7 +100,7 @@ export function cardState(t, byId) {
     if (t.stage === "merged") return { kind: "idle", text: "Done" };
     const n = daysLeft(t);
     if (n !== null && n <= 1 && !t.archived) return { kind: "needs", text: dueText(n) };
-    if (t.blocked?.length) return { kind: "blocked", text: `Waits for ${t.blocked.join(", ")}` };
+    if (t.blocked?.length) return waitsFor(t);
     return t.doing ? { kind: "idle", text: "Doing" } : null;
   }
   // Merged, what's left for the reader is its follow-ups, filed or dismissed.
@@ -108,12 +116,12 @@ export function cardState(t, byId) {
   if (t.nothing) return { kind: "needs", text: `Nothing to do, says the ${ROLE_NAME[t.nothing.by]?.toLowerCase() || t.nothing.by}` };
   if (t.split) {
     const kids = (t.children || []).map((id) => byId[id]).filter(Boolean);
-    return { kind: "split", text: `Waits for ${kids.length} parts · ${kids.filter((k) => k.stage === "merged").length} merged`, kids };
+    return waitsOn(kids, "parts", "merged");
   }
   // Built slice by slice: how far, until its own builder brings them together.
   if (t.sliced && t.stage === "build" && !t.sessions?.builder) {
     const kids = (t.children || []).map((id) => byId[id]).filter((k) => k?.slice);
-    return { kind: "split", text: `Waits for ${kids.length} slices · ${kids.filter((k) => k.stage === "merged").length} in`, kids };
+    return waitsOn(kids, "slices", "in");
   }
   // What it handed over waits on the reader again once it stops: a question
   // answered leaves it as it was, and a change hands it over anew.
@@ -122,7 +130,7 @@ export function cardState(t, byId) {
   if (t.ready && t.blocked?.length) return { kind: "blocked", text: `${t.stage === "scope" ? "Ticket" : "Plan"} ready · waits for ${t.blocked.join(", ")}` };
   if (t.ready && t.stage === "scope" && t.children?.length) return { kind: "needs", text: `Split into ${t.children.length} parts, ready to approve` };
   if (t.ready) return { kind: "needs", text: t.stage === "scope" ? "Ticket ready to approve" : "Plan ready to approve" };
-  if (t.blocked?.length) return { kind: "blocked", text: `Waits for ${t.blocked.join(", ")}` };
+  if (t.blocked?.length) return waitsFor(t);
   if (t.stage === "inbox") return null;
   if (t.stage === "review" && t.merging && t.mergesAfter) return { kind: "ci", text: `Queued · merges after ${t.mergesAfter}` };
   if (t.stage === "review") return t.merging ? { kind: "ci", text: "Merges when CI passes" } : { kind: "needs", text: "Ready for your review" };
@@ -407,13 +415,13 @@ export function LabelEditor({ labels: given, known = [], onChange }) {
 // for: an agent stopped on a question, code to review, a document to approve.
 const NEED_GLYPH = { answer: IconAsk, review: IconDiff, approve: IconCheck };
 
-export function StateGlyph({ kind, need }) {
+export function StateGlyph({ kind, need, sliced }) {
   const Need = kind === "needs" && NEED_GLYPH[need];
   if (Need) return <Need size={12} className="board-need-glyph" />;
   if (kind === "working") return <span className="board-spin" />;
   if (kind === "ci") return <span className="board-spin ci" />;
   if (kind === "blocked") return <IconLock size={11} />;
-  if (kind === "split") return <IconBranch size={11} />;
+  if (kind === "split") return sliced ? <IconLayers size={11} /> : <IconBranch size={11} />;
   return <span className={cx("board-dot", kind)} />;
 }
 
@@ -713,6 +721,34 @@ function usePointerDrag({ start, over, drop, end }) {
   }, []);
 }
 
+// ShowFollowUps narrows the board to one ticket's follow-ups, by its ID.
+const ShowFollowUps = createContext(null);
+
+// FromLink is a follow-up's "from X", which shows X's other follow-ups.
+function FromLink({ t, byId }) {
+  const show = useContext(ShowFollowUps);
+  const title = `A follow-up of ${t.from}: ${byId[t.from]?.title || ""}`;
+  if (!show)
+    return (
+      <span className="board-from" title={title}>
+        from {t.from}
+      </span>
+    );
+  return (
+    <button
+      className="board-from"
+      title={`${title}. Click to show only its follow-ups`}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation();
+        show(t.from);
+      }}
+    >
+      from {t.from}
+    </button>
+  );
+}
+
 function Card({ t, byId, onOpen, dragging, onDrag, grouped }) {
   const s = cardState(t, byId);
   const quiet = isQuiet(s);
@@ -731,11 +767,7 @@ function Card({ t, byId, onOpen, dragging, onDrag, grouped }) {
       <div className="board-card-top">
         <span className="board-id">{t.id}</span>
         {t.task && <TaskMark t={t} />}
-        {t.from && (
-          <span className="board-from" title={`A follow-up of ${t.from}: ${byId[t.from]?.title || ""}`}>
-            from {t.from}
-          </span>
-        )}
+        {t.from && <FromLink t={t} byId={byId} />}
         {t.parent && !grouped && (
           <span className="board-from" title={byId[t.parent]?.title}>
             {t.slice ? `slice ${t.slice} of` : "part of"} {t.parent}
@@ -763,9 +795,9 @@ function Card({ t, byId, onOpen, dragging, onDrag, grouped }) {
       <div className="board-card-title">{t.title}</div>
       {(t.labels?.length > 0 || t.archived) && <div className="board-card-labels">{[t.archived && "Archived", ...(t.labels || [])].filter(Boolean).join(" · ")}</div>}
       {s && !t.archived && (
-        <div className={cx("board-state", s.kind)}>
-          <StateGlyph kind={s.kind} need={needOf(t, s)} />
-          <span className="board-state-text">{s.text}</span>
+        <div className={cx("board-state", s.kind)} title={s.short && s.text}>
+          <StateGlyph kind={s.kind} need={needOf(t, s)} sliced={s.sliced} />
+          <span className="board-state-text">{s.short || s.text}</span>
           {s.kids && (
             <span className="board-bar">
               {s.kids.map((k) => (
@@ -987,6 +1019,7 @@ export default function BoardView({ active, board, load, loadError, openId, onOp
   const [labelFilter, setLabelFilter] = useState([]);
   const [prioFilter, setPrioFilter] = useState([]);
   const [hideWaiting, setHideWaiting] = usePref("repo", "board:hideWaiting", false);
+  const [followOf, setFollowOf] = useState("");
   const [drag, setDrag] = useState(null);
   const [over, setOver] = useState(null);
   const [back, setBack] = useState(null); // { id, stage }
@@ -1024,17 +1057,29 @@ export default function BoardView({ active, board, load, loadError, openId, onOp
     [],
   );
   const move = useCallback(
-    (id, stage) => {
+    (id, stage, undo) => {
       const t = byId[id];
-      if (!t || t.stage === stage) return;
-      if (INDEX[stage] < INDEX[t.stage] && stage !== "inbox") return setBack({ id, stage });
+      if (!t || (t.stage === stage && !undo)) return;
+      if (undo || (INDEX[stage] < INDEX[t.stage] && stage !== "inbox")) return setBack({ id, stage });
       const early = earlyMove(t, stage);
       if (early && !confirm(early)) return;
-      going(id, stage);
-      return act(api.moveTicket(id, stage, "", !!early)).finally(() => going(id, null));
+      return start(id, stage, early);
     },
     [byId, act, going],
   );
+  const start = (id, stage, early) => {
+    going(id, stage);
+    return act(api.moveTicket(id, stage, "", !!early)).finally(() => going(id, null));
+  };
+  // A card dropped where an agent starts had no picker beside it, as the
+  // ticket's own buttons do: its model is asked for first.
+  const [starting, setStarting] = useState(null); // { id, stage, early }
+  const drop = (id, stage) => {
+    const t = byId[id];
+    const role = MOVE_STARTS[stage];
+    if (t && role && !t.task && !t.sessions?.[role] && INDEX[stage] > INDEX[t.stage]) setStarting({ id, stage, early: earlyMove(t, stage) });
+    else move(id, stage);
+  };
 
   const q = search.trim().toLowerCase();
   // A ticket on its way shows where it's going: its move held for undo, or
@@ -1045,6 +1090,7 @@ export default function BoardView({ active, board, load, loadError, openId, onOp
     (t) =>
       !t.proposed &&
       (archived || !t.archived) &&
+      (!followOf || t.from === followOf) &&
       (!labelFilter.length || labelFilter.some((l) => hasLabel(t, l))) &&
       (!prioFilter.length || prioFilter.includes(t.priority || "")) &&
       (!hideWaiting || !isQuiet(cardState(t, byId))) &&
@@ -1076,7 +1122,7 @@ export default function BoardView({ active, board, load, loadError, openId, onOp
     drop: () => {
       const key = target.current;
       if (key === "upnext" || key === "rest") inboxDrop.current?.drop(key, dragging.current);
-      else if (key) move(dragging.current, key);
+      else if (key) drop(dragging.current, key);
     },
     end: () => {
       inboxDrop.current?.leave();
@@ -1091,6 +1137,7 @@ export default function BoardView({ active, board, load, loadError, openId, onOp
       {fresh ? (
         <BoardStart active={onBoard && !adding} drives={board.drives} onNew={setAdding} />
       ) : (
+      <ShowFollowUps.Provider value={setFollowOf}>
       <div className="board-main" hidden={!!openId}>
       <div className="board-bar-top">
         <label className="hub-search board-find">
@@ -1099,6 +1146,12 @@ export default function BoardView({ active, board, load, loadError, openId, onOp
           {!search && <kbd>/</kbd>}
         </label>
         <BoardFilter tickets={board.tickets} archived={archived} onArchived={setArchived} hideWaiting={hideWaiting} onHideWaiting={setHideWaiting} labels={labelFilter} onLabels={setLabelFilter} prios={prioFilter} onPrios={setPrioFilter} />
+        {followOf && (
+          <button className="board-chip small on" title={`${byId[followOf]?.title || followOf}. Take this filter off`} onClick={() => setFollowOf("")}>
+            Follow-ups of {followOf}
+            <IconX size={9} />
+          </button>
+        )}
         {!board.drives && <span className="board-note">The board's agents run in the dv of the repository's main checkout; open it there to move tickets.</span>}
         {(error || loadError) && <span className="board-error">{error || loadError}</span>}
         <span className="spacer" />
@@ -1110,6 +1163,7 @@ export default function BoardView({ active, board, load, loadError, openId, onOp
       <div className="board-cols">
         <InboxColumn
           list={shown.filter((t) => t.stage === "inbox")}
+          narrowed={!!followOf}
           tickets={board.tickets}
           loaded={board.version !== undefined}
           byId={byId}
@@ -1158,6 +1212,21 @@ export default function BoardView({ active, board, load, loadError, openId, onOp
       </div>
       <MergedShelf list={shown.filter((t) => t.stage === "merged")} byId={byId} drives={board.drives} act={act} onOpen={setOpenId} dropOver={over === "merged"} />
       </div>
+      </ShowFollowUps.Provider>
+      )}
+      {starting && byId[starting.id] && (
+        <StartAt
+          t={byId[starting.id]}
+          stage={starting.stage}
+          early={starting.early}
+          models={models}
+          act={act}
+          onClose={() => setStarting(null)}
+          onStart={() => {
+            setStarting(null);
+            start(starting.id, starting.stage, starting.early);
+          }}
+        />
       )}
       {adding && (
         <NewTicket
@@ -1203,6 +1272,7 @@ export default function BoardView({ active, board, load, loadError, openId, onOp
         <SendBack
           id={back.id}
           stage={back.stage}
+          {...undoing(byId[back.id], back.stage)}
           onClose={() => setBack(null)}
           onSend={(note) => {
             setBack(null);
@@ -1235,7 +1305,7 @@ const HOLD_MS = 5000;
 // starts an agent no undo takes back, so the move waits out its undo first,
 // shown where it's going, and goes at once if anything else is done or the
 // page is left.
-function InboxColumn({ list, tickets, loaded, byId, drives, models, keys, act, onOpen, onNew, drag, onDrag, dropOver, dropRef, onGoing }) {
+function InboxColumn({ list, narrowed, tickets, loaded, byId, drives, models, keys, act, onOpen, onNew, drag, onDrag, dropOver, dropRef, onGoing }) {
   const [upNext, setUpNext] = usePref("repo", "board:upNext", NO_IDS);
   const [tab, setTab] = usePersisted("board:inboxTab", "all", { folder: true });
   const [sort, setSort] = usePersisted("board:inboxSort", "newest", { folder: true });
@@ -1281,7 +1351,8 @@ function InboxColumn({ list, tickets, loaded, byId, drives, models, keys, act, o
   const all = list.filter((t) => t.id !== held?.id);
   const yours = all.filter((t) => !t.from);
   const follow = all.filter((t) => t.from);
-  const shown = tab === "yours" ? yours : tab === "follow" ? follow : all;
+  // Narrowed to one ticket's follow-ups, Yours would hide them all.
+  const shown = narrowed ? all : tab === "yours" ? yours : tab === "follow" ? follow : all;
   // Tasks under way come first, then Up next, then the rest, where a task due
   // within DUE_SOON days comes up, the soonest first.
   const doing = shown.filter((t) => t.task && t.doing);
@@ -1447,11 +1518,7 @@ function InboxColumn({ list, tickets, loaded, byId, drives, models, keys, act, o
         <span className="board-row-title" title={[t.title, ...(t.labels || [])].join(" · ")}>
           {t.title}
         </span>
-        {t.from && (
-          <span className="board-from" title={`A follow-up of ${t.from}: ${byId[t.from]?.title || ""}`}>
-            from {t.from}
-          </span>
-        )}
+        {t.from && <FromLink t={t} byId={byId} />}
         {t.blocked?.length > 0 && (
           <span className="board-row-mark" title={`Waits for ${t.blocked.join(", ")}`}>
             <IconLock size={10} />
@@ -1489,9 +1556,12 @@ function InboxColumn({ list, tickets, loaded, byId, drives, models, keys, act, o
                         </button>
                         <RolePick t={t} role="scope" models={models} act={act} />
                       </span>
-                      <button className="btn" onClick={() => run("p", t)} title="Skips scoping: its planner starts from the description (P)">
-                        Start at Plan
-                      </button>
+                      <span className="board-row-scope">
+                        <button className="btn" onClick={() => run("p", t)} title="Skips scoping: its planner starts from the description (P)">
+                          Start at Plan
+                        </button>
+                        <RolePick t={t} role="planner" models={models} act={act} />
+                      </span>
                     </>
                   )}
                   <button className="btn" title="U" onClick={() => run("u", t)}>
@@ -1528,7 +1598,7 @@ function InboxColumn({ list, tickets, loaded, byId, drives, models, keys, act, o
         {INBOX_TABS.map(([k, l]) => (
           <button
             key={k}
-            className={cx(tab === k && "on")}
+            className={cx((narrowed ? "all" : tab) === k && "on")}
             title={k === "follow" ? "Filed from another ticket: agents' suggested follow-ups, and the ones you filed from them" : undefined}
             onClick={() => setTab(k)}
           >
@@ -1634,14 +1704,28 @@ function BoardFilter({ tickets, archived, onArchived, hideWaiting, onHideWaiting
 }
 
 // GroupedCards is a stage's cards in their order, a ticket's parts or slices
-// gathered under it, where the first of them falls.
+// gathered under it, where the first of them falls. A parent in the same
+// stage leads its own, its card their head; one elsewhere is named by a head.
 function GroupedCards({ list, byId, onOpen, drag, onDrag }) {
+  const here = new Set(list.map((t) => t.id));
+  const node = (t, grouped) => {
+    const card = <Card key={t.id} t={t} byId={byId} onOpen={onOpen} dragging={drag === t.id} onDrag={onDrag} grouped={grouped} />;
+    const kids = list.filter((k) => k.parent === t.id);
+    if (!kids.length) return card;
+    return (
+      <div key={`of:${t.id}`} className="board-group led">
+        {card}
+        {kids.map((k) => node(k, true))}
+      </div>
+    );
+  };
   const out = [];
   const done = new Set();
   for (const t of list) {
+    if (here.has(t.parent)) continue;
     const p = t.parent && byId[t.parent];
     if (!p) {
-      out.push(<Card key={t.id} t={t} byId={byId} onOpen={onOpen} dragging={drag === t.id} onDrag={onDrag} />);
+      out.push(node(t, false));
       continue;
     }
     if (done.has(p.id)) continue;
@@ -1652,15 +1736,13 @@ function GroupedCards({ list, byId, onOpen, drag, onDrag }) {
     const noun = kids.some((k) => k.slice) ? "slices" : "parts";
     out.push(
       <div key={`of:${p.id}`} className="board-group">
-        <button className="board-group-head" title={`Open ${p.id}${all > kids.length ? `: ${kids.length} of its ${all} ${noun} are here` : ""}`} onClick={() => onOpen(p.id)}>
+        <button className="board-group-head" title={`Open ${p.id} · ${p.title}${all > kids.length ? `\n${kids.length} of its ${all} ${noun} are here` : ""}`} onClick={() => onOpen(p.id)}>
           <span>{noun === "slices" ? "Slices of" : "Parts of"}</span>
           <span className="board-id">{p.id}</span>
           <span className="board-group-title">{p.title}</span>
           <span className="board-col-n">{all > kids.length ? `${kids.length} of ${all}` : kids.length}</span>
         </button>
-        {kids.map((k) => (
-          <Card key={k.id} t={k} byId={byId} onOpen={onOpen} dragging={drag === k.id} onDrag={onDrag} grouped />
-        ))}
+        {kids.map((k) => node(k, true))}
       </div>,
     );
   }
@@ -1877,26 +1959,42 @@ export function NewTicket({ start = "inbox", asTask = false, known, models, pick
   );
 }
 
-export function SendBack({ id, stage, onClose, onSend, head = `Send ${id} back to ${LABEL[stage]}`, ask = "What needs another look", button = "Send back" }) {
+// children go above the note: what else the sending picks.
+export function SendBack({
+  id, stage, onClose, onSend, head = `Send ${id} back to ${LABEL[stage]}`, ask = "What needs another look", button = "Send back", warn,
+  placeholder = "The agent picks up from here", ready = true, children,
+}) {
   const [note, setNote] = useState("");
   return (
     <Modal onClose={onClose} className="board-form">
       <div className="board-form-head">{head}</div>
+      {warn && <p className="board-form-warn">{warn}</p>}
+      {children}
       <label className="board-field">
         <span>{ask}</span>
-        <textarea autoFocus rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder="The agent picks up from here" />
+        <textarea autoFocus rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder={placeholder} />
       </label>
       <div className="board-form-foot">
         <span className="spacer" />
         <button className="btn" onClick={onClose}>
           Cancel
         </button>
-        <button className="primary" onClick={() => onSend(note)}>
+        <button className="primary" disabled={!ready} onClick={() => onSend(note)}>
           {button}
         </button>
       </div>
     </Modal>
   );
+}
+
+// undoing is what sending t back to stage takes apart, for SendBack to say
+// first: an approved split, or a plan's slices.
+export function undoing(t, stage) {
+  if (t?.split && stage === "scope")
+    return { head: `Undo ${t.id}'s split`, warn: `Its ${t.children?.length || 0} parts are deleted, with any work done on them, and its scoper writes it as one ticket again.`, button: "Undo the split" };
+  if (t?.sliced && INDEX[stage] < INDEX.build)
+    return { warn: "Its slices not yet merged are deleted, with any work their builders have done. Merged ones stay in its branch, for the plan to build the rest on." };
+  return {};
 }
 
 // useTicket is a ticket with its documents, read again while it is open, and
@@ -1975,8 +2073,9 @@ export function stageAgents(t, stage, reviewName) {
 }
 
 // canView is whether the strip opens a stage: one the ticket is in or has been
-// through, a skipped one too, for the document it stood in for.
-export const canView = (t, stage) => INDEX[stage] <= Math.max(INDEX[t.stage], INDEX[t.reached] ?? -1);
+// through, a skipped one too, for the document it stood in for. A slice's
+// stands in its Inbox.
+export const canView = (t, stage) => !(t.slice && stage === "scope") && INDEX[stage] <= Math.max(INDEX[t.stage], INDEX[t.reached] ?? -1);
 
 // firstView is the stage a ticket opens on: its own, but a split one's scope,
 // where its sub-tickets came from, and a proposed part's, its ticket.
@@ -1998,7 +2097,7 @@ export function Related({ t, byId, onOpen, onWaits }) {
   const blocks = all.filter((x) => x.after?.includes(t.id)).map((x) => x.id);
   const followUps = all.filter((x) => x.from === t.id).map((x) => x.id);
   const groups = [
-    t.parent && [t.proposed ? "Proposed part of" : "Part of", [t.parent]],
+    t.parent && [t.proposed ? "Proposed part of" : t.slice ? `Slice ${t.slice} of` : "Part of", [t.parent]],
     t.from && ["Came from", [t.from]],
     followUps.length && ["Follow-ups", followUps],
     after.length && ["Waits for", after],
@@ -2537,7 +2636,7 @@ export function Steps({ t, shown, onPick }) {
             disabled={!open}
             aria-pressed={k === shown}
             onClick={() => onPick(k)}
-            title={open ? `${l}: what it ${skip ? "had" : "wrote"}, and its agent` : `Not reached yet`}
+            title={open ? `${l}: what it ${skip ? "had" : "wrote"}, and its agent` : skip ? `Skipped: a slice's ticket is its part of the plan, in the Inbox` : `Not reached yet`}
           >
             <span>
               {cls === "past" && <IconCheck size={10} />}
@@ -3192,9 +3291,9 @@ export function Parts({ t, byId, onOpen, drives, act }) {
                 <span className="board-part-title">{k.slice ? `${k.slice}. ${k.title}` : k.title}</span>
                 {!k.proposed && k.stage !== "merged" && <span className="board-muted">{LABEL[k.stage]}</span>}
                 {s && (
-                  <span className={cx("board-state", s.kind)}>
-                    {s.kind === "merged" ? <IconCheck size={10} /> : <StateGlyph kind={s.kind} need={needOf(k, s)} />}
-                    <span className="board-state-text">{s.text}</span>
+                  <span className={cx("board-state", s.kind)} title={s.short && s.text}>
+                    {s.kind === "merged" ? <IconCheck size={10} /> : <StateGlyph kind={s.kind} need={needOf(k, s)} sliced={s.sliced} />}
+                    <span className="board-state-text">{s.short || s.text}</span>
                   </span>
                 )}
               </button>
@@ -3327,11 +3426,28 @@ export function Doc({ t, remote, docs, versions, mockups, parent, changes, commi
     },
   };
   if (tab === "request") {
-    // A part's text is its ticket, which its parent's scoper wrote; a slice's, its plan's.
+    // A slice's ticket is its section of the plan, revised with it.
+    if (t.slice) {
+      return (
+        <div {...takesImages}>
+          <Background parent={parent} onOpenFile={onOpenFile} />
+          <CommentLog t={t} doc="ticket" drives={drives} act={act} />
+          {docs?.ticket ? (
+            <Versioned doc="ticket" text={docs.ticket} versions={versions?.ticket} onOpenFile={onOpenFile}>
+              {(text) => <Commentable t={t} doc="ticket" text={text} drives={drives} act={act} onOpenFile={onOpenFile} />}
+            </Versioned>
+          ) : (
+            t.request && <OriginalRequest text={t.request} onOpenFile={onOpenFile} />
+          )}
+          <TicketImages t={t} drives={drives} act={act} />
+        </div>
+      );
+    }
+    // A part's text is its ticket, which its parent's scoper wrote.
     if (t.parent) {
       return (
         <div className="board-doc">
-          <p className="board-muted">{t.slice ? `A slice of ${t.parent}'s plan, made when that plan was approved; it never went through the Inbox.` : `A part of ${t.parent}, written by its scoper; it never went through the Inbox.`}</p>
+          <p className="board-muted">{`A part of ${t.parent}, written by its scoper; it never went through the Inbox.`}</p>
         </div>
       );
     }
@@ -4542,10 +4658,88 @@ const modelName = (id) => {
   return name ? name[0].toUpperCase() + name.slice(1) : "Default model";
 };
 
+// useNextReviews is the reviews a ticket's rounds run, as the server picks
+// them: those it ticked still offered, else the ones on by default.
+function useNextReviews(t, act) {
+  const [reviews] = useReviews();
+  const kept = (t.templates || []).filter((k) => reviews.some((r) => r.key === k));
+  const picked = kept.length ? kept : reviews.filter((r) => r.on).map((r) => r.key);
+  const toggle = (k) => {
+    const next = picked.includes(k) ? picked.filter((x) => x !== k) : [...picked, k];
+    if (next.length) act(api.patchTicket(t.id, { templates: next }));
+  };
+  return { reviews, picked, toggle };
+}
+
+function NextReviews({ t, act }) {
+  const { reviews, picked, toggle } = useNextReviews(t, act);
+  return (
+    <div className="board-chips">
+      {reviews.map((r) => (
+        <button key={r.key} className={cx("board-chip", picked.includes(r.key) && "on")} aria-pressed={picked.includes(r.key)} title={r.prompt} onClick={() => toggle(r.key)}>
+          {r.name}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// StartAt is a ticket on its way into a stage whose agent starts there, held
+// for its model and the review of that stage's work, and for the go-ahead
+// when it waits on others. All of it is the ticket's, as set in it.
+function StartAt({ t, stage, early, models, act, onClose, onStart }) {
+  const role = MOVE_STARTS[stage];
+  return (
+    <Modal onClose={onClose} className="board-form menus-out">
+      <div className="board-form-head">
+        Start {t.id} at {LABEL[stage]}
+      </div>
+      {early && <p className="board-form-warn">{early.replace(/\n\n.*$/s, "")}</p>}
+      <div className="board-field">
+        <span>Its {ROLE_NAME[role].toLowerCase()} runs on</span>
+        <RolePick t={t} role={role} models={models} act={act} only />
+      </div>
+      {stage === "plan" && (
+        <div className="board-field">
+          <span>Another model reviews the plan</span>
+          <div className="board-chips">
+            <button className={cx("board-chip", !t.noPlanReview && "on")} onClick={() => act(api.patchTicket(t.id, { noPlanReview: false }))}>
+              On
+            </button>
+            <button className={cx("board-chip", t.noPlanReview && "on")} onClick={() => act(api.patchTicket(t.id, { noPlanReview: true }))}>
+              Off
+            </button>
+            {!t.noPlanReview && <RolePick t={t} role="plan-reviewer" models={models} act={act} only />}
+          </div>
+        </div>
+      )}
+      {stage === "build" && (
+        <div className="board-field">
+          <span>Agent review, once it's built</span>
+          <div className="board-chips">
+            <RolePick t={t} role="reviewer" models={models} act={act} only />
+          </div>
+          <NextReviews t={t} act={act} />
+        </div>
+      )}
+      <p className="board-hint">For this ticket only: the next one starts on your usual picks.</p>
+      <div className="board-form-foot">
+        <span className="spacer" />
+        <button className="btn" onClick={onClose}>
+          Cancel
+        </button>
+        <button className="primary" autoFocus onClick={onStart}>
+          {early ? "Start anyway" : "Start"}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
 // RolePick is the model and effort a role starts on next; dv keeps a pick for
-// the role on the tickets to come.
-function RolePick({ t, role, models, act }) {
-  return <PickModel pick={t.picks?.[role]} models={models} onPick={(p) => act(api.patchTicket(t.id, { pick: { role, ...p } }))} />;
+// the role on the tickets to come, unless only this ticket's.
+function RolePick({ t, role, models, act, only = false }) {
+  return <PickModel pick={t.picks?.[role]} models={models} onPick={(p) => act(api.patchTicket(t.id, { pick: { role, ...p, only } }))} />;
 }
 
 // PickModel is a model and effort picked, as onPick is told them: { model } or { effort }.
@@ -4574,6 +4768,7 @@ const PLAN_PHASE = {
 function PlanReview({ t, models, drives, act, onSession }) {
   const menu = useModelMenu(models || [], "");
   const [open, setOpen] = useState(false);
+  const [again, setAgain] = useState(false);
   const r = t.planReview;
   const can = t.stage === "plan" && drives && !t.archived;
   if (!r && !can) return null;
@@ -4628,12 +4823,25 @@ function PlanReview({ t, models, drives, act, onSession }) {
         {r.phase === "done" && can && (
           <>
             {picker}
-            <button className="btn" title="Have the model picked beside it read the plan as it stands now" onClick={() => act(api.reviewPlan(t.id))}>
+            <button className="btn" title="Have the model picked beside it read the plan as it stands now" onClick={() => setAgain(true)}>
               Review again
             </button>
           </>
         )}
       </div>
+      {again && (
+        <SendBack
+          head={`Review ${t.id}'s plan again`}
+          ask="Anything for the reviewer this time?"
+          placeholder="Optional: what changed, or what to look at"
+          button="Review again"
+          onClose={() => setAgain(false)}
+          onSend={(note) => {
+            setAgain(false);
+            act(api.reviewPlan(t.id, note));
+          }}
+        />
+      )}
       {open &&
         all
           .map((x, i) => (
@@ -4650,11 +4858,22 @@ function PlanReview({ t, models, drives, act, onSession }) {
                   </button>
                 )}
               </div>
+              <AskedNote note={x.note} />
               <Findings findings={x.findings || []} phase={x.phase} />
             </div>
           ))
           .reverse()}
     </div>
+  );
+}
+
+// AskedNote is what the reader asked of a review they started.
+function AskedNote({ note }) {
+  if (!note) return null;
+  return (
+    <p className="board-asked">
+      <span className="board-muted">You asked:</span> {note}
+    </p>
   );
 }
 
@@ -4972,17 +5191,11 @@ function ReviewForm({ review, taken, onSave, onCancel }) {
 function Review({ t, models, drives, act, onSession }) {
   const menu = useModelMenu(models || [], "");
   const [open, setOpen] = useState(false);
+  const [again, setAgain] = useState(null); // the reviews ticked for a round run by hand
   const rounds = t.rounds || [];
   const last = rounds[rounds.length - 1];
-  const [reviews] = useReviews();
+  const { reviews, picked } = useNextReviews(t, act);
   const reviewName = useReviewName();
-  // As the server picks them: those still offered, else the ones on by default.
-  const kept = (t.templates || []).filter((k) => reviews.some((r) => r.key === k));
-  const picked = kept.length ? kept : reviews.filter((r) => r.on).map((r) => r.key);
-  const toggle = (k) => {
-    const next = picked.includes(k) ? picked.filter((x) => x !== k) : [...picked, k];
-    if (next.length) act(api.patchTicket(t.id, { templates: next }));
-  };
   const settable = drives && !t.archived && t.stage !== "merged";
   const canRun = settable && ["build", "review"].includes(t.stage) && !!t.sessions?.builder && (!last || last.phase === "done");
   const findings = rounds.flatMap((r) => r.findings || []);
@@ -5005,21 +5218,52 @@ function Review({ t, models, drives, act, onSession }) {
         <span className="spacer" />
         {settable && <RolePick t={t} role="reviewer" models={models} act={act} />}
         {canRun && (
-          <button className="btn" title="Have the model picked beside it review the branch as it stands now" onClick={() => act(api.runRound(t.id))}>
+          <button
+            className="btn"
+            title="Have the model picked beside it review the branch as it stands now"
+            // Another round is mostly a check of fixes: correctness alone, unless more are ticked.
+            onClick={() => (rounds.length ? setAgain(reviews.some((r) => r.key === "correctness") ? ["correctness"] : picked) : act(api.runRound(t.id)))}
+          >
             {rounds.length ? "Run another round" : "Run a round"}
           </button>
         )}
       </div>
+      {again && (
+        <SendBack
+          head={`Review ${t.id} again`}
+          ask="Anything for them this round?"
+          placeholder="Optional: what changed, or what to look at"
+          button="Run round"
+          ready={again.length > 0}
+          onClose={() => setAgain(null)}
+          onSend={(note) => {
+            setAgain(null);
+            act(api.runRound(t.id, again, note));
+          }}
+        >
+          <div className="board-field">
+            <span>Reviewers</span>
+            <div className="board-chips">
+              {reviews.map((r) => (
+                <button
+                  key={r.key}
+                  className={cx("board-chip", again.includes(r.key) && "on")}
+                  aria-pressed={again.includes(r.key)}
+                  title={r.prompt}
+                  onClick={() => setAgain((a) => (a.includes(r.key) ? a.filter((k) => k !== r.key) : [...a, r.key]))}
+                >
+                  {r.name}
+                </button>
+              ))}
+            </div>
+            <p className="board-hint">For this round only: the rounds that run by themselves keep the ticket's Next round.</p>
+          </div>
+        </SendBack>
+      )}
       {open && settable && (
         <div className="board-settings">
           <span>Next round</span>
-          <div className="board-chips">
-            {reviews.map((r) => (
-              <button key={r.key} className={cx("board-chip", picked.includes(r.key) && "on")} title={r.prompt} onClick={() => toggle(r.key)}>
-                {r.name}
-              </button>
-            ))}
-          </div>
+          <NextReviews t={t} act={act} />
         </div>
       )}
       {open &&
@@ -5053,6 +5297,7 @@ function Review({ t, models, drives, act, onSession }) {
                   </button>
                 ))}
           </div>
+          <AskedNote note={r.note} />
           {r.escalated ? (
             <p className="board-muted">Asked for a full review: {r.escalated}</p>
           ) : (
@@ -5185,7 +5430,14 @@ export function Foot({ t, remote, drives, models, onMove, act, codePending, onSe
       buttons = [to("plan", "Start at Plan"), to("scope", "Move to Scope", true)];
       break;
     case "scope":
-      if (t.split) hint = "Its sub-tickets carry the work; it closes when they are merged.";
+      if (t.split) {
+        hint = "Its sub-tickets carry the work; it closes when they are merged.";
+        buttons = [
+          <button key="unsplit" className="btn" disabled={!!busy} title="Before any part is merged: its parts are deleted, and its scoper writes it as one ticket again" onClick={() => onMove(t.id, "scope", true)}>
+            Undo the split
+          </button>,
+        ];
+      }
       else if (t.scopeQuestion) hint = "The plan resumes once the question is answered.";
       else buttons = [to("plan", t.children?.length ? "Approve the split" : "Approve ticket", t.ready && !t.working && !t.blocked?.length)];
       break;
@@ -5237,9 +5489,14 @@ export function Foot({ t, remote, drives, models, onMove, act, codePending, onSe
       }
       break;
     case "build":
-      if (t.sliced && !t.sessions?.builder)
+      if (t.sliced && !t.sessions?.builder) {
         hint = "Its slices are built one by one, a ticket each; it opens one pull request once they are all in. Comment on its plan to have the planner revise the slices still to merge.";
-      else if (t.slice && t.question) hint = `The build resumes once ${t.parent}'s planner answers.`;
+        buttons = [
+          <button key="unslice" className="btn" disabled={!!busy} title="Its slices not yet merged are deleted, and the plan approved again, to build the rest in one go" onClick={() => onMove(t.id, "plan")}>
+            Back to Plan, unsliced
+          </button>,
+        ];
+      } else if (t.slice && t.question) hint = `The build resumes once ${t.parent}'s planner answers.`;
       else buttons = [back("plan"), reviewing(t) && to("review", "Skip to your review")].filter(Boolean);
       break;
     case "review": {

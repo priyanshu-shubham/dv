@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { api } from "./api.js";
 import Header, { AUTO, CommitNote, PRESETS, prBase, usePR } from "./Header.jsx";
 import { CommitLog } from "./Commits.jsx";
-import Sidebar, { AskPanel } from "./Sidebar.jsx";
+import Sidebar, { AskDialog, AskPanel } from "./Sidebar.jsx";
 import { NO_FILTER } from "./PathFilter.jsx";
 import FileDiff, { cssId, unshownBody } from "./FileDiff.jsx";
 import CodeView from "./CodeView.jsx";
@@ -173,7 +173,45 @@ export default function App() {
   const [askNow, setAskNow] = useState(null);
   const [askFocus, setAskFocus] = useState(0);
   const [askSettings] = useAskSettings();
-  const askShown = askOpen && !phoneApp;
+  // Ask over the page instead of beside it; one or the other, never both.
+  const [askDialog, setAskDialog] = useState(false);
+  const askShown = (askOpen || askDialog) && !phoneApp;
+  const askAs = askSettings.dialog ? "dialog" : "panel";
+  const askIn = useCallback(
+    (to) => {
+      setAskDialog(to === "dialog");
+      setAskOpen(to === "panel");
+      if (to) setAskFocus((n) => n + 1);
+    },
+    [setAskOpen],
+  );
+  // What the Ask conversation was last seen doing: null until known. Hidden,
+  // it is followed only while it may yet finish, for the Ask button's dot.
+  const [askLive, setAskLive] = useState(null);
+  const askLiveRef = useRef(askLive);
+  askLiveRef.current = askLive;
+  const [askDone, setAskDone] = useState(false);
+  useEffect(() => {
+    setAskLive(null);
+    setAskDone(false);
+  }, [askId]);
+  useEffect(() => {
+    if (askShown) setAskDone(false);
+  }, [askShown]);
+  const askMayWork = !askLive || askLive.busy || askLive.waiting;
+  useEffect(() => {
+    if (askShown || !askId || !askMayWork) return;
+    return api.agentEvents(
+      askId,
+      (u) => {
+        const now = { busy: !!u.live?.busy && !u.live.waiting, waiting: !!u.live?.waiting };
+        if (askLiveRef.current?.busy && !now.busy) setAskDone(true);
+        askLiveRef.current = now;
+        setAskLive(now);
+      },
+      () => {},
+    );
+  }, [askShown, askId, askMayWork]);
   // The key of the Looking at chip taken out of the Ask box, until the view moves on.
   const [lookingOff, setLookingOff] = useState("");
   const [panes, setPanes] = usePersisted("sidePanes", {});
@@ -637,15 +675,19 @@ export default function App() {
   // In Build, read in its worktree, as the ticket does: the checkout has only
   // the branch's commits, not the builder's work on top.
   const ticketBuilding = shownTicket?.t.stage === "build" && !!shownTicket.t.worktree && !!ticketBase;
+  // On the scope too: "Open in Code view" on the ticket already shown resets
+  // it to the committed range without fetching the ticket again. A scope
+  // moved off the ticket still sees it here for a render, so isn't pulled back.
   useEffect(() => {
     if (!shownTicket || !ticketBase || scope.kind !== "custom") return;
     const id = shownTicket.t.id;
+    if (scope.ticket !== id && !scope.rev.endsWith("..." + shownTicket.t.branch)) return;
     const within = ticketBuilding ? id : undefined;
     const rev =
       ticketBuilding && !ticketTo ? (ticketFrom ? `${ticketFrom.slice(0, 12)}..` : `${ticketBase}...`) : commitRev(ticketBase, shownTicket.t.branch, ticketFrom, ticketTo);
     if (scope.rev !== rev || scope.ticket !== id || scope.in !== within || !!scope.own !== !!ticketFrom)
       setScope({ kind: "custom", rev, ticket: id, in: within, own: !!ticketFrom });
-  }, [shownTicket, ticketBase, ticketBuilding, ticketFrom, ticketTo]);
+  }, [shownTicket, ticketBase, ticketBuilding, ticketFrom, ticketTo, scope]);
 
   // Any other comparison over more than one commit, or commits and work not
   // yet committed, is read a stretch at a time too: the stretch is a custom
@@ -1694,7 +1736,8 @@ export default function App() {
     { id: "comments", name: phoneApp && phoneComments ? "Close comments" : "Open comments", note: "The comments in the review", run: () => openComments() },
     { id: "pad", name: "Open pad", note: "Your scratch pad, the same in every folder", keys: !phoneApp && (isMac ? "⌥P" : "Alt+P"), run: () => openPad() },
     // A phone has no room beside the code.
-    !phoneApp && { id: "ask", name: `${askOpen ? "Close" : "Open"} Ask`, note: "Questions about what you are looking at, answered beside it", run: () => setAskOpen((o) => !o) },
+    !phoneApp && { id: "ask", name: `${askShown ? "Close" : "Open"} Ask`, note: "Questions about what you are looking at, answered without leaving it", run: () => askIn(askShown ? "" : askAs) },
+    !phoneApp && { id: "ask-dialog", name: "Ask in a dialog", note: "The same conversation, over the page", keys: isMac ? "⌥K" : "Alt+K", run: () => askIn("dialog") },
     ...(comparing
       ? PRESETS.filter((p) => p.kind !== scope.kind).map((p) => ({
           id: "scope-" + p.kind,
@@ -1969,7 +2012,7 @@ export default function App() {
   const openNoticed = (id) => {
     setPromptOpen(false);
     // The Ask panel's conversation is in the panel, not the list.
-    if (id === askId) return setAskOpen(true);
+    if (id === askId) return askShown || askIn(askAs);
     selectSession(id);
     switchMode("agent");
     setShowSession((n) => n + 1);
@@ -2138,22 +2181,37 @@ export default function App() {
     },
     [attachTo, addAttached, openAdded, setAgentId, switchMode],
   );
-  // askAbout puts code in the Ask panel's box, which opens beside it; with a
+  // askAbout puts code in Ask's box, opening it where Settings say; with a
   // question, that is asked at once. Before the first, the box's is "ask".
   const askAbout = useCallback(
     (a, question = "") => {
       addAttached(a, askId || "ask");
-      setAskOpen(true);
+      if (!askShown) askIn(askAs);
       if (question.trim()) setAskNow({ text: question, n: Date.now() + Math.random() });
       else setAskFocus((n) => n + 1);
     },
-    [addAttached, askId, setAskOpen],
+    [addAttached, askId, askShown, askAs, askIn],
   );
   // The Ask panel sits beside the code, which a phone has no room for.
   const attachTarget = useMemo(
     () => ({ choices: attachChoices, target: attachTo, onTarget: setAttachPick, onAsk: !phoneApp && agent.available ? askAbout : null }),
     [attachChoices, attachTo, setAttachPick, askAbout, agent.available, phoneApp],
   );
+  // Alt+K, from a text box too, brings Ask up over the page, and puts it away
+  // again; beside the page, it moves over.
+  const canAsk = !!attachTarget.onAsk;
+  useEffect(() => {
+    if (!canAsk) return;
+    const onKey = (e) => {
+      if (e.code !== "KeyK" || !e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
+      if (!askDialog && dialogUp()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      askIn(askDialog ? "" : "dialog");
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [askDialog, askIn, canAsk]);
   const newAsk = useCallback(async () => {
     const { id } = await api.agentCreate(true);
     setAskId(id);
@@ -2179,6 +2237,7 @@ export default function App() {
       return say("Could not open it in the Agent view", e.message);
     }
     setAskId("");
+    setAskDialog(false);
     await loadSessions();
     setAgentId(id);
     switchMode("agent");
@@ -2717,11 +2776,17 @@ export default function App() {
       term: terms?.find((t) => t.id === termId),
     });
   const askBox = looking && looking.key !== lookingOff ? [looking, ...askAttached] : askAttached;
+  // From the dialog, what opens in the page itself rather than over it puts
+  // the dialog away, or it would open unseen behind.
+  const askGoTo = (file, line) => {
+    if (askDialog && modeRef.current === "code") setAskDialog(false);
+    goTo(file, line);
+  };
   const askProps = {
     // Over the sidebar on the right, the two are one column, one width.
     widthVar: sideRight ? "--side-w" : "--comments-w",
     onWidth: sideRight ? setSideWidth : setAskWidth,
-    onClose: () => setAskOpen(false),
+    onClose: () => askIn(""),
     ask: attachTarget.onAsk && (
       <AgentView
         docked
@@ -2738,11 +2803,15 @@ export default function App() {
         onDetach={(key) => (key === looking?.key ? setLookingOff(key) : attachedFor(askId || "ask", (list) => list.filter((x) => x.key !== key)))}
         onClearAttached={() => attachedFor(askId || "ask", () => [])}
         onRestoreAttached={(to, back) => attachedFor(to || "ask", (list) => [...back.filter((a) => !list.some((x) => x.key === a.key)), ...list])}
-        onJump={(a) => (a.kind === "thread" ? onThreadAction({ type: "jump", thread: threads.find((t) => t.id === a.threadId) }) : goTo(a.file, a.start || 0))}
+        onJump={(a) => {
+          if (a.kind !== "thread") return askGoTo(a.file, a.start || 0);
+          setAskDialog(false);
+          onThreadAction({ type: "jump", thread: threads.find((t) => t.id === a.threadId) });
+        }}
         onComment={createComment}
         onThreadAction={onThreadAction}
         onSymbol={onSymbol}
-        onOpenFile={goTo}
+        onOpenFile={askGoTo}
         requests={requests}
         hooks={agent.hooks}
         onHooks={pickHooks}
@@ -2759,7 +2828,11 @@ export default function App() {
         askPrompts={askSettings.prompts}
         onEndAsk={endAsk}
         onAskToAgent={askToAgent}
-        onHide={() => setAskOpen(false)}
+        onHide={() => askIn("")}
+        onLive={setAskLive}
+        lookingBack={looking && looking.key === lookingOff ? { label: looking.label, onBack: () => setLookingOff("") } : null}
+        askAs={askDialog ? "dialog" : "panel"}
+        onAskAs={askIn}
       />
     ),
   };
@@ -3026,8 +3099,9 @@ export default function App() {
         pr={pr}
         onReviewPR={meta?.git && meta.remote ? () => openOverlay({ type: "review-pr" }) : null}
         onActions={() => openOverlay({ type: "actions" })}
-        askOn={askShown}
-        onAsk={attachTarget.onAsk ? () => setAskOpen((o) => !o) : null}
+        askOn={askShown && !askDialog}
+        askDot={askShown || !askId ? "" : requests.some((r) => r.session === askId) ? "asking" : askDone ? "done" : askLive?.busy || askLive?.waiting ? "busy" : ""}
+        onAsk={attachTarget.onAsk ? () => askIn(askShown ? "" : askAs) : null}
         onCloseTask={meta?.task ? endTask : null}
         onFinishWorktree={finishWorktree}
         onLog={openLog}
@@ -3035,7 +3109,7 @@ export default function App() {
       />
 
       <div
-        className={cx("main", sideRight && "side-right", askShown && "with-comments")}
+        className={cx("main", sideRight && "side-right", askShown && !askDialog && "with-comments")}
         style={{ ...(sideWidth && { "--side-w": sideWidth + "px" }), ...(askWidth && { "--comments-w": askWidth + "px" }) }}
       >
         <Sidebar
@@ -3153,7 +3227,8 @@ export default function App() {
             }}
           />
         )}
-        {askShown && askProps.ask && <AskPanel {...askProps} />}
+        {askShown && !askDialog && askProps.ask && <AskPanel {...askProps} />}
+        {askShown && askDialog && askProps.ask && <AskDialog ask={askProps.ask} onClose={askProps.onClose} />}
       </div>
 
       {overlays}

@@ -84,7 +84,7 @@ The exception is the interface: whatever a user or caller sees - CLI commands, a
 
 Ask the reader with AskUserQuestion about the choices only they can make, a few at a time, each with your recommended option first and a reason for every option.
 
-The ticket has two readers. The reader approves it and reads only what they need to confirm it says what they want: keep that part as long as the request needs and no more - a small request is a few lines. The planner and the reviewers work from all of it, so everything they need goes in, folded away from the reader. Each line must tell someone something they would otherwise get wrong: leave out what is obvious or generic ("existing behaviour is unchanged", "tests pass").`
+The reader approves the ticket, and the planner, builders and reviewers work from it as written, so nothing goes in that the reader doesn't see. Keep it as long as the request needs and no more - a small request is a few lines - and leave to the later agents what they can work out from the code themselves. Each line must tell someone something they would otherwise get wrong: leave out what is obvious or generic ("existing behaviour is unchanged", "tests pass").`
 
 const scopeShape = `Write it in this shape, leaving out any section with nothing to say:
 
@@ -95,31 +95,19 @@ A sentence or two: what is wrong or missing today, and for whom.
 A few bullets, in the user's terms: what they can do or will see once it is done.
 
 ## Interface
-What users and callers see, one line each: a command and its flags, an endpoint, a screen, a config key - with the mock-up named. Leave the section out when nothing visible changes.
+What users and callers see, exactly: a command with its flags and defaults, an endpoint with its fields and errors, a screen and its states, a config key - names, output and error wording included, a short example where one helps, and the mock-up named. Leave the section out when nothing visible changes.
 
 ## Not doing
 A few bullets: what someone could reasonably expect that this leaves out.
 
 ## Decisions
-Only those you made without asking the reader, one line each with its reason, for them to check. Theirs go below.
+Only those you made without asking the reader, one line each with its reason, for them to check. What the reader chose is written into the other sections as the behaviour itself.
 
-<details><summary>For the planner</summary>
+## Acceptance criteria
+A few lines: what must be true once it is done, each one testable.
 
-### Interface in full
-Each item exactly: names, defaults, output, errors and exit codes, with a short example each, no prose.
-
-### Edge cases
-Only those whose behaviour is not obvious or was decided - not every kind you checked.
-
-### Acceptance criteria
-What must be true once it is done, each one testable.
-
-### Decided with the reader
-Each answer they gave, one line with its reason.
-
-</details>
-
-Keep the blank lines around the folded block's content, so it renders.`
+## Edge cases
+Only those whose behaviour is not obvious, one line each with the behaviour decided. The planner and builders find the rest.`
 
 const scopeSplit = `If the work is too big for one pull request, propose a split into ordered sub-tickets and agree it with the reader. Each sub-ticket must read on its own, as a whole ticket in the same sections: a line or two of the problem it solves, and every edge case, decision and interface item of this ticket that applies to it, moved into it, with its own acceptance criteria. Its planner, builder and reviewers work from it alone. This ticket then becomes the overview: the problem as a whole, why it was split, and its parts in order. It is done when they are all merged. You stay the scoper of its parts: a part's planner may come back to you with a product question, and you write a part's ticket with ` + "`--for <ID>`" + `.`
 
@@ -139,7 +127,7 @@ func planPrompt(p prompts, t store.Ticket, base, parent, ticket, plan string, sc
 		fileCLI
 }
 
-const planApproach = `Plan how to build this ticket. A capable builder implements it in this worktree from a fresh context, one slice at a time. The reader approves the plan before any code is written, then reviews the code slice by slice. Write for both, in two layers: the architecture the reader judges, and folded under each slice what only its builder needs. Settle the decisions the builder could get wrong and the ones the reader would want to review - not everything. Leave to the builder what follows from the ticket, the code's conventions and the repository's instructions (CLAUDE.md, AGENTS.md), which you read first.
+const planApproach = `Plan how to build this ticket. Capable builders implement it in this worktree from a fresh context, a slice at a time; the reader approves the plan before any code is written, then reviews the code slice by slice. The builders follow only what the reader sees, so the plan holds only what a builder shouldn't decide alone: the architecture - which components change and roughly where each lives, by module or layer, not by file or function; the contracts that other parts rely on and that are hard to change once shipped; the traps in the code a fresh builder would miss; and how the work divides into slices. The rest is the builders': the functions, the tests, the steps within a slice. They work it out from the code, the slices before theirs and the repository's instructions (CLAUDE.md, AGENTS.md), which you read first.
 
 Investigate before you decide. Where the right plan depends on a fact you can check, check it rather than reasoning from the code alone: reproduce a bug and find its cause, profile or measure a performance problem before recommending any fix for it, look at the real data or output. Work in a scratch copy or a temporary folder, never this worktree. If the investigation needs something that doesn't exist yet - a benchmark, a reproduction harness - say so and make it its own first slice rather than planning on a guess. Many tickets need no investigation; don't invent one.`
 
@@ -147,19 +135,17 @@ const planInterface = `The ticket's Interface section - what users and callers s
 
 const planAlone = `The plan must read on its own. The reader approved the ticket earlier and remembers its goal, not its details. Don't copy the ticket's sections into the plan, but wherever a line depends on one of its details, say that detail in a few words right there. Never refer to a detail by a label, such as "the ticket's rule" or "the message above". Where a slice carries out the ticket's interface exactly as written, say so in a few words rather than listing it again.`
 
-const planSlices = `Plan the work in the order you would build it: as slices. A slice is a coherent part of the change that builds on the slices before it. Each ends compiling, with its tests passing, and becomes one commit. It isn't released on its own: the whole ticket is one pull request.
-- The first slice is the main path end to end, as thin as it can be.
-- Then the behaviours the ticket promises, in threads: each thread is one capability, built over a slice or a few, with its edge cases and tests. Finish a thread before starting the next, unless it depends on something from another, and put the riskiest thread first. A slice that opens a new direction - another kind of source, another command - waits until the thread under way is finished.
-- Then the small commands and views around them.
-- Tables, fields, endpoints, messages and states are added in the slice that first needs them, not all up front. Logic that acts on events or states grows a case at a time, in the slices that need each case.
-- About 10 slices at most. If the ticket needs more, ask the reader whether it should be split, and how, before planning it whole.
-- Each slice may be built as a ticket of its own, by a builder that starts fresh with the plan and the slices before it already merged. So each slice says what it builds and what it relies on from earlier slices plainly enough for that builder, nothing falls between two slices, and every acceptance criterion lands in one.`
+const planSlices = `Divide the work into slices, in the order you would build them. A slice is a coherent part of the change, worth a review of its own, that builds on the slices before it; it ends compiling with its tests passing and becomes one commit. It may be built as a ticket of its own by a builder that starts with the slices before it already merged. It isn't released on its own: the whole ticket is one pull request.
+- Usually 2 to 6. A change too small to divide is one slice: leave out ## Slices then. If it needs more than about 8, ask the reader whether the ticket should be split, and how, before planning it whole.
+- Not a slice per file or per small step, nor one that bundles unrelated capabilities.
+- The first slice is the main path end to end, as thin as it can be. Then the behaviours the ticket promises, the riskiest first, each finished before the next starts. Then the small commands and views around them.
+- Every acceptance criterion lands in one slice, and nothing falls between two.`
 
 const planDesign = `Choose the design that is right for the codebase and where it is heading, not the one quickest to build: one that handles the real edge cases, fits the architecture that exists, and doesn't defer a known problem to later. Simpler wins only between designs that are equally correct.
 
 Write as much as the ticket needs and no more. For a small change, one line saying what it will do is the whole plan. The sections below are for a change with parts to explain; leave out any with nothing to say.
 
-What the reader reads is the architecture, in short lines - which components the change adds or alters, why, and how they fit - not how each is built. Everything else is for the builders, folded under the slice it belongs to.`
+Write it in short lines the reader can judge, and nothing they would have to unfold to see what the builders will follow.`
 
 const planShape = `Write the plan in Markdown, in this shape:
 
@@ -167,28 +153,34 @@ const planShape = `Write the plan in Markdown, in this shape:
 One or two sentences, in the user's terms.
 
 ## Components
-Each component the change adds or alters, one line each: its name, whether it is new or changed, what it does and why it is needed. A component is what the reader would draw - a table, a service or loop, an API, a command, a screen - not a function or a file.
+Each component the change adds or alters, one line each: its name, whether it is new or changed, what it does and why it is needed, and where it lives - the module or layer, not the file. A component is what the reader would draw - a table, a service or loop, an API, a command, a screen - not a function or a file.
 
 ## How they fit
 A small Mermaid diagram, which the reader sees drawn: a ` + "```mermaid" + ` block, usually a flowchart of the components above with what flows between them on the arrows - a few nodes, not every call. A line or two under it only if the diagram needs it.
 
+## Contracts
+What the change adds or alters that other parts, existing data or clients rely on and that is hard to change once shipped: tables and their columns, migrations, RPC and API fields, messages between components, file formats, config keys. Show them for a reader, not a compiler: a small Markdown table for each table or message - each field's name, its type in plain words, what it holds - and a line per migration saying what happens to existing data. No SQL, proto, structs or other code. Leave the section out when nothing like this changes.
+
 ## Decisions
 Only those a reader might argue with, usually a few: one line each - what you chose over what, and what it costs. Mark one the reader made when you asked them "(you chose)", and one that goes beyond what the ticket says "(not in the ticket)".
 
+## Traps
+What in the code a fresh builder would get wrong - an order that matters, a cache to invalidate, a lock, an old client still out there - one line each, saying where. No generic advice.
+
 ## Slices
 ### 1. <what this slice makes work, concretely>
-One line: what someone can do or see once it is in.
+A line or two: what someone can do or see once it is in.
 
-<details><summary>For the builder</summary>
+## Risks
+Only real ones, a line each.
 
-What the slice builds, where it lives - the modules it adds to or changes - and what it relies on from earlier slices; a seam later slices build on, named by what it does rather than by a signature; the exact shape of what it adds outside the code - tables and columns, migrations, RPCs and their fields, messages, config keys, file formats; the existing code it must find or change, by name; its edge cases and the exact wording of its messages; the measurements behind its decisions; constraints and traps; the tests that prove it. How new code is laid out inside a module - its files, functions, types and their names - is the builder's, who sees the code as it grows: prescribe it only where a decision hangs on it, and say which. A slice may be built as a ticket of its own from this alone, so leave out nothing its builder needs - but leave out what a capable builder works out from the code.
+<details><summary>Evidence</summary>
+
+What you measured or reproduced that a decision rests on: the numbers and how you got them, in a few lines - no logs or raw output. Leave it out when you checked nothing.
 
 </details>
 
-Keep the blank lines around the block's content, so it renders.
-
-## Risks
-Only real ones, a line each.`
+Keep the blank lines around the block's content, so it renders.`
 
 // askingRule is whom the planner asks what. A scoped ticket's product
 // decisions belong in the ticket, so they go back to its scoper.
@@ -216,10 +208,10 @@ const planReviewChecks = `Read the plan cold, against the code and the repositor
 2. Every claim about the code, about behaviour or about performance rests on what the plan shows it checked or on a check you can repeat - repeat the cheap ones.
 3. No decision is contradicted by the code.
 4. It is the best approach, not just a workable one. Where the change has a design to weigh, weigh at least one real alternative of your own. For performance work: read the plan's measurements (or take your own, in a scratch copy or temporary folder, never this worktree) and check that every significant cost is either addressed or left out for a stated reason; that the expected gains add up to the ticket's goal; that the biggest wins come first; and that rejected options were rejected on evidence. For a bug: the plan fixes the cause it shows, not a symptom. For a feature: the design is the right one for the codebase and where it is heading - it handles the real edge cases, fits the existing architecture and defers no known problem - not the quickest to build; simpler wins only between designs that are equally correct.
-5. Where the plan has slices, they are right. They can be built in their order: each builds on the ones before and ends compiling and tested; the main path comes first; a capability's thread is finished before the next starts, the riskiest first; tables, calls and states arrive in the slice that first needs them. Each may be built as a ticket of its own by a builder starting fresh, so each says what it builds and what it relies on from earlier slices plainly enough for that builder; nothing falls between two slices; every acceptance criterion lands in one. Weigh at least one other way to cut and order them - the risk met sooner, cleaner boundaries, fewer slices that only make sense together - and where yours is better, propose it whole, as one finding: the slice headings in order and why.
+5. Where the plan has slices, they are right. They can be built in their order: each builds on the ones before and ends compiling and tested; the main path comes first, then the riskiest behaviour, each finished before the next starts. Each is worth a review of its own, neither a sliver nor a bundle of unrelated capabilities - usually 2 to 6 in all. Nothing falls between two slices and every acceptance criterion lands in one. Weigh at least one other way to cut and order them - the risk met sooner, cleaner boundaries, fewer slices that only make sense together - and where yours is better, propose it whole, as one finding: the slice headings in order and why.
 6. No edge case is missed. Every edge case the ticket names lands in some part of the plan. Beyond those, look for what the ticket missed: a failure part way through, a retry or a repeat, two things happening at once, empty or very large input, a restart in the middle, existing data and clients meeting the new code. Report a missed one with where it belongs.
 7. Once it is all built, the change is ready for production, not just passing its tests - by the standard this codebase's own finished features already meet, not a checklist from elsewhere: migrations safe on real data, config and defaults, logs and errors someone can act on, permissions, help and docs where the project keeps them, compatibility with existing data and callers. Report what is missing.
-8. It is written as the reader needs it. It is as long as the ticket needs and no longer: a small change can be one line. It reads on its own, without the ticket at hand, and never points at a ticket detail by a label. What the reader reads is the architecture - the components, how they fit, the decisions worth arguing with, a line per slice - in short lines; how each slice is built is folded for its builder, complete enough to build that slice from alone, with the modules each slice touches but not the files, functions or types of new code unless a decision hangs on them. Report the slips you find as one finding.
+8. It is written as the reader needs it. It is as long as the ticket needs and no longer: a small change can be one line. It reads on its own, without the ticket at hand, and never points at a ticket detail by a label. It holds what a builder shouldn't decide alone - the components and roughly where each lives, the contracts, the traps, the decisions worth arguing with, a line or two per slice - and leaves the rest to the builders: no files, functions, types, test lists or steps within a slice unless a decision hangs on one. Contracts are tables and plain lines, not code. Nothing a builder follows is folded: a fold holds only evidence, and only a few lines of it. Report the slips you find as one finding.
 
 Report only what you can back with code, numbers, the ticket or the points above: what is missed or weaker, the evidence, and what changing course would cost. A different taste is not a finding.`
 
@@ -309,7 +301,7 @@ func scopeQuestionPrompt(t store.Ticket, q string, part bool) string {
 
 If it is already settled - by the interface, an edge case, an acceptance criterion or a decision - answer it yourself and name that part. Otherwise it is the reader's choice: ask them with AskUserQuestion, your recommended option first with the reason for every option, and give "you" as the source.
 
-Then put the answer in %s ticket where it belongs - the interface, an edge case, or the decisions: under "Decided with the reader" if they made it, under Decisions if you did - marked as added during planning, save it with `+"`dv ticket write ticket%s`"+`, and run `+"`dv ticket answer%s --source \"<source>\" \"<the answer>\"`"+`. That hands it back to the planner.
+Then put the answer in %s ticket where it belongs - the interface, an edge case, an acceptance criterion, or Decisions if you made it - marked as added during planning, save it with `+"`dv ticket write ticket%s`"+`, and run `+"`dv ticket answer%s --source \"<source>\" \"<the answer>\"`"+`. That hands it back to the planner.
 `, t.ID, which, strings.TrimSpace(q), map[bool]string{true: t.ID + "'s", false: "the"}[part], flag, flag)
 }
 

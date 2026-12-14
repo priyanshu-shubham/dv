@@ -1722,7 +1722,35 @@ button.headref:hover {
   background: var(--bg-hover);
 }
 
+/* A long range shrinks rather than spilling over the title. */
+.topbar-right > .scope {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.topbar .scope-button {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.scope-text,
+.scope-range > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.scope-range {
+  display: flex;
+  min-width: 0;
+}
+
+.scope-range > .scope-from {
+  flex-shrink: 20;
+}
+
 .scope-button > svg {
+  flex: none;
   color: var(--fg-3);
 }
 
@@ -2048,11 +2076,49 @@ button.headref:hover {
 }
 
 .topbar .ask-toggle {
+  position: relative;
   gap: 5px;
 }
 
 .ask-toggle .ask-label {
   font: 500 var(--fs-sm) / 1 var(--font-ui);
+}
+
+/* Its conversation, put away: answered is the settings' dot, at work the
+   same dot breathing, waiting on you the sessions' asking colour. */
+.ask-dot {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.ask-dot.busy {
+  animation: ask-working 1.6s ease-in-out infinite;
+}
+
+.ask-dot.asking {
+  background: var(--mod);
+}
+
+@keyframes ask-working {
+  50% { opacity: 0.3; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ask-dot.busy {
+    animation: none;
+  }
+}
+
+/* Over the page: tall enough that the conversation keeps its place as it grows. */
+.modal.ask-dialog {
+  width: min(760px, 100%);
+  height: min(84vh, 960px);
+  max-height: none;
 }
 
 /* ---------- the sidebar's panes ---------- */
@@ -2317,6 +2383,14 @@ button.headref:hover {
 .agent-chip.looking {
   box-shadow: inset 0 0 0 1px var(--border-strong);
   background: none;
+}
+
+/* Taken off, it stays as a faint outline to put back. */
+.agent-chip.looking.off {
+  outline: 1px dashed var(--border-strong);
+  outline-offset: -1px;
+  box-shadow: none;
+  color: var(--fg-3);
 }
 
 /* The one line on this edge: at the top the sidebar meets the first file's
@@ -7213,6 +7287,23 @@ body.resizing * {
 
 .agent-pane.docked .agent-head {
   padding-left: 10px;
+  container: docked-head / inline-size;
+}
+
+/* Narrow, the meter's numbers (still in its title) and the cost give way to
+   the stepper through your messages; narrowest, the whole meter does too. */
+@container docked-head (max-width: 360px) {
+  .agent-context-tokens,
+  .agent-context-left,
+  .agent-head:has(.agent-under) .agent-cost {
+    display: none;
+  }
+}
+
+@container docked-head (max-width: 300px) {
+  .agent-head:has(.agent-under) :is(.agent-context, .model-menu:has(> .agent-context)) {
+    display: none;
+  }
 }
 
 .agent-pane.docked .agent-composer,
@@ -7293,26 +7384,84 @@ body.resizing * {
 
 .snippet-list {
   display: flex;
+  flex: 1 1 100%;
   flex-direction: column;
   gap: 6px;
+  margin-top: 6px;
 }
 
-.snippet-row {
+/* A filled card whose fields are bare: the card is the one field, ringed on focus. */
+.snippet {
   display: flex;
-  align-items: flex-start;
-  gap: 4px;
+  flex-direction: column;
+  padding: 6px 6px 4px 10px;
+  background: var(--bg-input);
+  border-radius: var(--r-lg);
+}
+
+.snippet:focus-within {
+  box-shadow: var(--field-ring);
+}
+
+.snippet-top {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+}
+
+.snippet-semi {
+  color: var(--fg-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+}
+
+.snippet :is(input, textarea) {
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .snippet-name {
-  flex: none;
-  width: 120px;
+  flex: 1;
+  min-width: 0;
+  height: 22px;
   font-family: var(--font-mono);
 }
 
-.snippet-row textarea {
-  flex: 1;
-  min-width: 0;
-  resize: vertical;
+.snippet textarea {
+  width: 100%;
+  min-height: 20px;
+  max-height: 240px;
+  padding: 2px 0 4px;
+  color: var(--fg-2);
+  field-sizing: content;
+  resize: none;
+}
+
+.snippet-warn {
+  flex: none;
+  margin-right: 4px;
+  color: var(--del);
+  font-size: var(--fs-xs);
+}
+
+.snippet-x {
+  flex: none;
+}
+
+@media (hover: hover) {
+  .snippet:not(:hover, :focus-within) .snippet-x {
+    opacity: 0;
+  }
+}
+
+.snippet-add {
+  align-self: flex-start;
+  gap: 6px;
+  color: var(--fg-3);
 }
 
 /* The session's tools, on the conversation's own ground: the list's card is
@@ -7771,11 +7920,13 @@ button.ghost.agent-context {
   }
 }
 
-/* Beside the bubble, out of the way of what it says. */
+/* Beside the bubble, out of the way of what it says. The space between is its
+   own padding, so the bubble's hover holds as the pointer crosses to it. */
 .agent-rewind {
   position: absolute;
   top: 4px;
-  right: calc(100% + 4px);
+  right: 100%;
+  padding-right: 4px;
   display: flex;
   gap: 2px;
   visibility: hidden;
@@ -8835,16 +8986,18 @@ button.agent-working.held:hover {
   flex: 1;
   min-height: 0;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  align-items: safe center;
+  justify-content: safe center;
   overflow: auto;
   background: var(--bg);
 }
 
+/* Not max-height: 100%: the modal has only a max-height, so a percentage
+   here resolves to none and a tall picture overflows at its natural size. */
 .image-view-body img {
   display: block;
   max-width: 100%;
-  max-height: 100%;
+  max-height: calc(88vh - var(--bar-h));
   margin: 0 auto;
   object-fit: contain;
 }
@@ -9862,6 +10015,23 @@ button.ghost.composer-add {
   .prompt-previewing {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* A question already answered, under its call: read, not picked from. */
+.prompt-answered {
+  padding-bottom: 10px;
+}
+
+.prompt-answered .palette-row:hover {
+  background: none;
+}
+
+.prompt-answered .prompt-option:not(.picked) {
+  color: var(--fg-3);
+}
+
+.prompt-answered .prompt-option.picked {
+  color: var(--fg);
 }
 
 .prompt-question-actions {
@@ -11261,6 +11431,9 @@ html.phone .hub-start-tip {
 }
 
 .board-chip.small {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   height: 22px;
   padding: 0 8px;
   font-size: var(--fs-xs);
@@ -11395,19 +11568,47 @@ button.board-label.on {
   outline: none;
 }
 
-/* A ticket's documents are read as notes, not as a README: quiet headings,
-   the text at the page's size, no indent of their own. */
+/* A ticket's documents run to thousands of words, read at length and skimmed
+   by section: a reading size, headings that lead, and prose held to about 80
+   characters a line while tables and diagrams keep the width. */
 .board-doc .md-preview {
   padding: 0;
-  font-size: var(--fs-md);
+  font-size: 15px;
+}
+
+.board-doc .md-preview > :is(p, ul, ol, blockquote) {
+  max-width: 37em;
 }
 
 .board-doc .md-preview :is(h1, h2, h3) {
-  margin: 18px 0 6px;
+  margin: 2em 0 0.6em;
   padding: 0;
   border: 0;
-  color: var(--fg-3);
-  font-size: var(--fs-sm);
+  color: var(--fg);
+  font-size: 1.15em;
+  font-weight: 600;
+}
+
+.board-doc .md-preview > :is(h1, h2, h3):first-child {
+  margin-top: 0;
+}
+
+.board-doc .md-preview li + li {
+  margin-top: calc(0.4em * var(--prose));
+}
+
+/* A loose list's paragraphs would space its items apart unevenly. */
+.board-doc .md-preview li > p {
+  margin: 0;
+}
+
+.board-doc .md-preview li > :is(ul, ol) {
+  margin-top: calc(0.3em * var(--prose));
+}
+
+/* Identifiers come every few words in a plan: a lighter ground than a code file's. */
+.board-doc .md-preview :not(pre) > code {
+  background: var(--bg-hover);
 }
 
 .board-commentable {
@@ -11417,9 +11618,8 @@ button.board-label.on {
 /* A plan: each slice's heading leads, its folded layers sit as cards, and its
    flags - the calls to judge - stand apart from the prose. */
 .plan-doc .md-preview h3 {
-  margin-top: 26px;
-  color: var(--fg);
-  font-size: var(--fs-md);
+  margin-top: 1.6em;
+  font-size: 1em;
 }
 
 .board-doc .md-preview details {
@@ -12362,6 +12562,15 @@ a.board-pr:hover {
   white-space: nowrap;
 }
 
+button.board-from {
+  padding: 0;
+}
+
+button.board-from:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
 .board-card-age {
   display: inline-flex;
   margin-left: auto;
@@ -12393,6 +12602,21 @@ a.board-pr:hover {
   padding: 4px 6px 6px;
   border-radius: calc(var(--r-lg) + 4px);
   box-shadow: inset 0 0 0 1px var(--border-soft);
+  container-type: inline-size;
+}
+
+.board-group.led {
+  padding: 6px;
+}
+
+/* Inside another group, one ring is enough; the step in says whose they are. */
+.board-group .board-group.led {
+  padding: 0;
+  box-shadow: none;
+}
+
+.board-group .board-group.led > :not(:first-child) {
+  margin-left: 12px;
 }
 
 .board-group-head {
@@ -12424,6 +12648,17 @@ a.board-pr:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Too narrow, the title would cut to a letter or two; the tooltip has it. */
+@container (max-width: 240px) {
+  .board-group-title {
+    display: none;
+  }
+
+  .board-group-head .board-col-n {
+    margin-left: auto;
+  }
 }
 
 /* A task: a clipboard, the accent's while under way. */
@@ -12606,6 +12841,11 @@ a.board-pr:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.board-row.open .board-row-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .board-row.low .board-row-title,
@@ -13745,6 +13985,16 @@ a.board-pr:hover {
   border-top: 1px solid var(--border-soft);
 }
 
+.board-field .board-chips + .board-chips {
+  margin-top: 6px;
+}
+
+.board-asked {
+  margin: 4px 0 0;
+  color: var(--fg-2);
+  white-space: pre-wrap;
+}
+
 .board-review-round > .board-review-head {
   color: var(--fg-2);
   font-size: var(--fs-xs);
@@ -14523,9 +14773,24 @@ a.board-pr:hover {
 }
 
 /* New ticket, and sending one back. */
+/* Scrolls on a short screen rather than cut its foot off. */
 .modal.board-form {
   width: min(560px, 100%);
   padding: 0 16px;
+  overflow-y: auto;
+}
+
+/* Short, with model menus to open: they reach past it rather than scroll in it. */
+.modal.menus-out {
+  overflow: visible;
+}
+
+/* Grows with what is written, scrolling past what a New ticket form's other
+   fields leave room for. */
+.board-form .board-field textarea {
+  min-height: calc(3lh + 14px);
+  max-height: 36vh;
+  field-sizing: content;
 }
 
 .board-form-head {
@@ -14540,6 +14805,13 @@ a.board-pr:hover {
 .board-form-head .board-chips {
   font-size: var(--fs-sm);
   font-weight: normal;
+}
+
+.board-form-warn {
+  margin: 0 0 10px;
+  color: var(--fg-3);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
 }
 
 /* A ticket's suggested follow-ups, decided as it is approved. */

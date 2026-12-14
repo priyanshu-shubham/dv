@@ -280,6 +280,8 @@ func TestResultsSayWhatTheirToolsFound(t *testing.T) {
 		"bash":  {"stdout": "one\ntwo\n", "stderr": "\x1b[31mwarn\x1b[0m", "interrupted": false},
 		"bg":    {"stdout": "", "stderr": "", "backgroundTaskId": "task9"},
 		"fetch": {"code": 200, "codeText": "OK", "bytes": 1234, "result": "# Page", "url": "https://x"},
+		"ask": {"questions": []any{}, "answers": map[string]string{"Which?": "A, mine"},
+			"annotations": map[string]any{"Which?": map[string]string{"notes": "why", "preview": "x"}}},
 	}
 	var lines strings.Builder
 	for id, rec := range records {
@@ -308,6 +310,9 @@ func TestResultsSayWhatTheirToolsFound(t *testing.T) {
 	}
 	if r := d("fetch"); r.Status != "200 OK" || r.Bytes != 1234 {
 		t.Errorf("fetch %+v", r)
+	}
+	if r := d("ask"); r.Answers["Which?"] != "A, mine" || r.Notes["Which?"] != "why" {
+		t.Errorf("ask %+v", r)
 	}
 
 	path := filepath.Join(t.TempDir(), "s.jsonl")

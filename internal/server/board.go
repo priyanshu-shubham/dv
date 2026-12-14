@@ -638,11 +638,12 @@ func (s *Server) handlePatchTicket(w http.ResponseWriter, r *http.Request) {
 		// Checklist is a task's, whole.
 		Checklist *[]store.CheckItem `json:"checklist"`
 		// Pick is a role's model or effort for when it next starts, remembered
-		// for the role on the tickets to come.
+		// for the role on the tickets to come unless Only.
 		Pick *struct {
 			Role   string  `json:"role"`
 			Model  *string `json:"model"`
 			Effort *string `json:"effort"`
+			Only   bool    `json:"only"`
 		} `json:"pick"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
@@ -719,7 +720,7 @@ func (s *Server) handlePatchTicket(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, ticketStatus(err), err)
 		return
 	}
-	if p.Pick != nil {
+	if p.Pick != nil && !p.Pick.Only {
 		s.rememberPick(p.Pick.Role, p.Pick.Model, p.Pick.Effort)
 	}
 	// Archived, its agents stop; its worktree stays, for a restore to go on.
@@ -1313,12 +1314,28 @@ func (s *Server) handleCodeComments(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, t)
 }
 
-// handleRunRound starts another round of agent review, as the ticket's
-// templates and reviewer model say.
+// handleRunRound starts another round of agent review: { focuses, note }, the
+// reviews to run this once in place of the ticket's templates, and words for
+// those reviewers.
 func (s *Server) handleRunRound(w http.ResponseWriter, r *http.Request) {
 	if !s.drivesBoard() {
 		writeErr(w, http.StatusConflict, errNotDriver)
 		return
+	}
+	var ask store.Round
+	if err := json.NewDecoder(r.Body).Decode(&struct {
+		Focuses *[]string `json:"focuses"`
+		Note    *string   `json:"note"`
+	}{&ask.Templates, &ask.Note}); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	kinds := s.reviewKinds()
+	for _, f := range ask.Templates {
+		if !slices.ContainsFunc(kinds, func(k reviewKind) bool { return k.Key == f }) {
+			writeErr(w, http.StatusBadRequest, store.TicketError(fmt.Sprintf("there is no review %q", f)))
+			return
+		}
 	}
 	s.boardMu.Lock()
 	defer s.boardMu.Unlock()
@@ -1335,7 +1352,7 @@ func (s *Server) handleRunRound(w http.ResponseWriter, r *http.Request) {
 	})
 	if err == nil {
 		var conflicts bool
-		if t, conflicts, err = s.beginRound(t, true); conflicts && err == nil {
+		if t, conflicts, err = s.beginAskedRound(t, true, ask); conflicts && err == nil {
 			err = s.tell(t, roleBuilder, roundConflictPrompt(s.baseRef(false)))
 		}
 	}
@@ -1370,11 +1387,18 @@ func (s *Server) moveTicket(id, stage, note string) (store.Ticket, error) {
 	s.boardMu.Lock()
 	defer s.boardMu.Unlock()
 	t, err := s.board.Get(id)
-	if err != nil || t.Stage == stage {
+	if err != nil || t.Archived {
+		if err == nil {
+			err = store.TicketError("restore it from the archive first")
+		}
 		return t, err
 	}
-	if t.Archived {
-		return t, store.TicketError("restore it from the archive first")
+	// A split ticket waits in Scope; moved there, it is the split undone.
+	if t.Split && stage == "scope" {
+		return s.unsplit(t, note)
+	}
+	if t.Stage == stage {
+		return t, nil
 	}
 	// A task has no agents to start: it is done, or to do again.
 	if t.Task {
@@ -1391,6 +1415,13 @@ func (s *Server) moveTicket(id, stage, note string) (store.Ticket, error) {
 	}
 	if stage == "merged" && t.Nothing != nil {
 		return s.closeUnchanged(t)
+	}
+	if t.Sliced && store.StageIndex(stage) < store.StageIndex("build") {
+		var undone string
+		if t, undone, err = s.unslice(t); err != nil {
+			return t, err
+		}
+		note = strings.TrimSpace(undone + "\n\n" + note)
 	}
 	// What the reader approves is the branch as it came to them. A builder
 	// that changed it since, without handing it on, has its changes reviewed
@@ -1488,7 +1519,8 @@ func (s *Server) moveTicket(id, stage, note string) (store.Ticket, error) {
 }
 
 func (s *Server) hasChildren(id string) bool {
-	return slices.ContainsFunc(s.board.List(), func(t store.Ticket) bool { return t.Parent == id })
+	// Slices left merged by an undone slicing aren't parts.
+	return slices.ContainsFunc(s.board.List(), func(t store.Ticket) bool { return t.Parent == id && t.Slice == 0 })
 }
 
 // enter starts or tells the agent of the stage a ticket just entered. A
@@ -1928,6 +1960,12 @@ func (s *Server) startNews(t store.Ticket, role string) (store.Ticket, string) {
 // review where it had one. A merge that conflicts is the builder's first, and
 // starts no round.
 func (s *Server) beginRound(t store.Ticket, full bool) (store.Ticket, bool, error) {
+	return s.beginAskedRound(t, full, store.Round{})
+}
+
+// beginAskedRound is beginRound as the reader started it: ask's Templates,
+// when given, are the reviews it runs, and its Note goes to their reviewers.
+func (s *Server) beginAskedRound(t store.Ticket, full bool, ask store.Round) (store.Ticket, bool, error) {
 	t, news, conflicts, err := s.refresh(t)
 	if conflicts {
 		t, err = s.board.Update(t.ID, func(x *store.Ticket) error {
@@ -1939,7 +1977,7 @@ func (s *Server) beginRound(t store.Ticket, full bool) (store.Ticket, bool, erro
 	if news != "" {
 		news += " dv merged them into the branch. Besides its own changes, check the branch against what landed: clashes that merge cleanly but break together - a migration, ID or version number both took; something renamed, removed or changed under the branch; config keys, schemas, formats or messages both touched. Report them as findings like any other.\n"
 	}
-	seed := store.Round{}
+	seed := store.Round{Templates: ask.Templates, Note: strings.TrimSpace(ask.Note)}
 	switch {
 	case t.CatchUp != nil:
 		seed.Kind = "main"
@@ -1978,8 +2016,13 @@ func (s *Server) startRound(t store.Ticket, news string, seed store.Round) (stor
 		}
 		return kinds[i], true
 	}
-	// A review deleted from Settings since the ticket picked it is dropped.
-	focuses := slices.DeleteFunc(slices.Clone(t.Templates), func(k string) bool { _, ok := kindOf(k); return !ok })
+	// The reader's picks for this round, else the ticket's. A review deleted
+	// from Settings since it was picked is dropped.
+	picked := t.Templates
+	if len(seed.Templates) > 0 {
+		picked = seed.Templates
+	}
+	focuses := slices.DeleteFunc(slices.Clone(picked), func(k string) bool { _, ok := kindOf(k); return !ok })
 	if len(focuses) == 0 {
 		for _, k := range kinds {
 			if k.Default {
@@ -2001,7 +2044,7 @@ func (s *Server) startRound(t store.Ticket, news string, seed store.Round) (stor
 		focuses = append([]string{focuses[i]}, slices.Delete(slices.Clone(focuses), i, i+1)...)
 	}
 	t, err := s.board.Update(t.ID, func(x *store.Ticket) error {
-		r := store.Round{Kind: kind, Since: seed.Since, Templates: templates, Model: model, Phase: "review", At: time.Now().UTC().Truncate(time.Second)}
+		r := store.Round{Kind: kind, Since: seed.Since, Templates: templates, Note: seed.Note, Model: model, Phase: "review", At: time.Now().UTC().Truncate(time.Second)}
 		// Its lead rechecks what it inherits.
 		for _, f := range seed.Findings {
 			f.By = focuses[0]
@@ -2045,6 +2088,9 @@ func (s *Server) startRound(t store.Ticket, news string, seed store.Round) (stor
 			}
 			k, _ := kindOf(f)
 			prompt = reviewPrompt(s.prompts(), t, s.baseOf(t), k, others, i == 0) + news
+		}
+		if seed.Note != "" {
+			prompt += "\n\n" + quoted("The reader started this round, and asks this of it", seed.Note)
 		}
 		var on *fixedModel
 		if m, ok := fixed[f]; ok {
@@ -2650,7 +2696,7 @@ func (s *Server) ready(t store.Ticket, role, summary string) (string, error) {
 	}
 	switch {
 	case role == rolePlanner && t.Stage == "plan" && t.PlanReview == nil && !t.NoPlanReview:
-		return s.startPlanReview(t, summary)
+		return s.startPlanReview(t, summary, "")
 	case role == rolePlanner && t.Stage == "plan" && t.PlanReview != nil && (t.PlanReview.Phase == "review" || t.PlanReview.Phase == "recheck"):
 		return "", store.TicketError("the plan's reviewer hasn't finished; its word will come to you")
 	case role == rolePlanner && t.Stage == "plan" && t.PlanReview != nil && t.PlanReview.Phase == "judge":
@@ -2820,9 +2866,17 @@ func (s *Server) unchangedSince(t store.Ticket, commit string) bool {
 
 // handleReviewPlan is the reader asking for the plan to be reviewed: one
 // written before plan review was on, or revised enough to be read again.
+// { note } is what they ask of the reviewer.
 func (s *Server) handleReviewPlan(w http.ResponseWriter, r *http.Request) {
 	if !s.drivesBoard() {
 		writeErr(w, http.StatusConflict, errNotDriver)
+		return
+	}
+	var req struct {
+		Note string `json:"note"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	s.boardMu.Lock()
@@ -2846,7 +2900,7 @@ func (s *Server) handleReviewPlan(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	if err == nil {
-		_, err = s.startPlanReview(t, "")
+		_, err = s.startPlanReview(t, "", req.Note)
 	}
 	if err != nil {
 		writeErr(w, ticketStatus(err), err)
@@ -2857,11 +2911,12 @@ func (s *Server) handleReviewPlan(w http.ResponseWriter, r *http.Request) {
 }
 
 // startPlanReview has another model read the plan cold before the reader
-// does.
-func (s *Server) startPlanReview(t store.Ticket, summary string) (string, error) {
+// does, with the reader's note when they asked for it.
+func (s *Server) startPlanReview(t store.Ticket, summary, note string) (string, error) {
+	note = strings.TrimSpace(note)
 	model, effort := s.rolePick(t, rolePlanReviewer)
 	t, err := s.board.Update(t.ID, func(x *store.Ticket) error {
-		x.PlanReview = &store.Round{Model: model, Phase: "review", At: time.Now().UTC().Truncate(time.Second)}
+		x.PlanReview = &store.Round{Model: model, Note: note, Phase: "review", At: time.Now().UTC().Truncate(time.Second)}
 		x.Status = "The plan is with a reviewer"
 		setPick(x, rolePlanReviewer, &model, &effort)
 		return nil
@@ -2875,7 +2930,11 @@ func (s *Server) startPlanReview(t store.Ticket, summary string) (string, error)
 	if t.Parent != "" {
 		parent, _ = s.board.Doc(t.Parent, "ticket")
 	}
-	if t, err = s.startRole(t, rolePlanReviewer, t.Worktree, planReviewPrompt(s.prompts(), t, s.baseRef(false), parent, ticket, plan)); err != nil {
+	prompt := planReviewPrompt(s.prompts(), t, s.baseRef(false), parent, ticket, plan)
+	if note != "" {
+		prompt += "\n\n" + quoted("The reader asked for this review, and asks this of it", note)
+	}
+	if t, err = s.startRole(t, rolePlanReviewer, t.Worktree, prompt); err != nil {
 		return "", err
 	}
 	_, err = s.board.Update(t.ID, func(x *store.Ticket) error {

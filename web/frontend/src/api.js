@@ -274,8 +274,9 @@ export const api = {
   // boardPrompts: every prompt the board's agents get, for a made-up ticket:
   // { parts: [{ key, name, note, text }], prompts: [{ key, name, note, segments: [{ text } | { part, block }] }] }.
   boardPrompts: () => req("/api/board/prompts"),
-  reviewPlan: (id) => req(`/api/board/${encodeURIComponent(id)}/plan-review`, { method: "POST", body: "{}" }),
-  runRound: (id) => req(`/api/board/${encodeURIComponent(id)}/round`, { method: "POST", body: "{}" }),
+  reviewPlan: (id, note = "") => req(`/api/board/${encodeURIComponent(id)}/plan-review`, { method: "POST", body: JSON.stringify({ note }) }),
+  // focuses are the reviews this round runs, in place of the ticket's; note goes to their reviewers.
+  runRound: (id, focuses, note = "") => req(`/api/board/${encodeURIComponent(id)}/round`, { method: "POST", body: JSON.stringify({ focuses, note }) }),
   // image: { mediaType, data }, data in base64.
   addTicketImage: (id, image) => req(`/api/board/${encodeURIComponent(id)}/images`, { method: "POST", body: JSON.stringify(image) }),
   deleteTicketImage: (id, name) => req(`/api/board/${encodeURIComponent(id)}/images/${encodeURIComponent(name)}`, { method: "DELETE" }),

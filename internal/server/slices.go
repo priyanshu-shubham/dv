@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -24,7 +25,7 @@ type planSlice struct {
 var sliceHead = regexp.MustCompile(`^###\s+(\d+)\.\s+(.+?)\s*$`)
 
 // parseSlices reads the slices out of a plan's "## Slices" section: each
-// "### N. heading" with everything under it, folded layers included.
+// "### N. heading" with everything under it.
 func parseSlices(plan string) []planSlice {
 	var out []planSlice
 	in := false
@@ -141,6 +142,99 @@ func (s *Server) sliceUp(id string) (store.Ticket, error) {
 		prev = c.ID
 	}
 	return t, nil
+}
+
+// unslice undoes sliceUp for a ticket the reader sends back to Plan: the
+// slices not yet merged go, their builders' work with them. Merged ones stay,
+// being in its branch already, and note tells its planner which they are.
+func (s *Server) unslice(t store.Ticket) (_ store.Ticket, note string, _ error) {
+	if t.Sessions[roleBuilder] != "" {
+		return t, "", store.TicketError("its builder is bringing the slices together already")
+	}
+	var in []string
+	for _, k := range s.slicesOf(t) {
+		if k.Stage == "merged" {
+			in = append(in, fmt.Sprintf("slice %d (%s)", k.Slice, k.ID))
+		} else if err := s.deleteTicketTree(k); err != nil {
+			return t, "", err
+		}
+	}
+	t, err := s.board.Update(t.ID, func(x *store.Ticket) error {
+		x.Sliced, x.Status = false, ""
+		return nil
+	})
+	note = "The reader undid the slicing, to build it in one go: the slices not yet merged are deleted."
+	if len(in) > 0 {
+		note += " " + strings.Join(in, ", ") + " stay merged in this ticket's branch, so the build is of the rest, on top of them. Say so in the plan."
+	}
+	return t, note + " Drop the plan's Slices section unless the reader asks for slices again.", err
+}
+
+// unsplit undoes an approved split before any part is merged: the parts go,
+// and the scoper writes the ticket as one again.
+func (s *Server) unsplit(t store.Ticket, note string) (store.Ticket, error) {
+	var parts []store.Ticket
+	for _, c := range s.board.List() {
+		if c.Parent != t.ID || c.Slice > 0 {
+			continue
+		}
+		switch {
+		case c.Stage == "merged" || c.Merging:
+			return t, store.TicketError(fmt.Sprintf("its part %s is merged, or merging, already", c.ID))
+		case c.PR != 0:
+			// Deleting it here would leave the pull request open, unseen.
+			return t, store.TicketError(fmt.Sprintf("its part %s has pull request #%d open: close that and delete %s first", c.ID, c.PR, c.ID))
+		}
+		parts = append(parts, c)
+	}
+	var ids []string
+	for _, p := range parts {
+		if err := s.deleteTicketTree(p); err != nil {
+			return t, err
+		}
+		ids = append(ids, p.ID)
+	}
+	t, err := s.board.Update(t.ID, func(x *store.Ticket) error {
+		x.Split, x.Ready, x.Problem, x.Status = false, false, "", ""
+		return nil
+	})
+	if err != nil {
+		return t, err
+	}
+	if note != "" {
+		note = "\n\nThe reader says:\n" + note
+	}
+	if t.Sessions[roleScope] != "" {
+		err = s.tell(t, roleScope, fmt.Sprintf("The reader undid the split: its parts, %s, are deleted. Write the ticket as one again, what the parts held back in it, save it, and run `dv ticket ready` again.", strings.Join(ids, ", "))+note)
+	} else {
+		doc, _ := s.board.Doc(t.ID, "ticket")
+		t, err = s.startRole(t, roleScope, t.Worktree, scopePrompt(s.prompts(), t, s.baseRef(false), doc)+s.originNote(t)+note)
+	}
+	if err != nil {
+		t, _ = s.board.Update(t.ID, func(x *store.Ticket) error { x.Problem = err.Error(); return nil })
+	}
+	return t, err
+}
+
+// deleteTicketTree deletes k and its own parts and slices, their agents
+// closed and their worktrees and branches removed.
+func (s *Server) deleteTicketTree(k store.Ticket) error {
+	for _, c := range s.board.List() {
+		if c.Parent == k.ID {
+			if err := s.deleteTicketTree(c); err != nil {
+				return err
+			}
+		}
+	}
+	for _, sid := range append(slices.Collect(maps.Values(k.Sessions)), k.Chats...) {
+		s.agent.SetOpen(sid, false)
+	}
+	if k.Worktree != "" {
+		if err := s.repo.RemoveWorktree(k.Worktree, k.Branch); err != nil {
+			return fmt.Errorf("could not remove %s's worktree: %w", k.ID, err)
+		}
+	}
+	return s.board.Delete(k.ID)
 }
 
 // sliceRevisionRule is how a planner revises a plan whose slices are

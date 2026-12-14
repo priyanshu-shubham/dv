@@ -791,7 +791,7 @@ func (a *agyRun) permission(ctx context.Context, params json.RawMessage) (any, e
 			return cancelled, nil
 		}
 		picked := ans.Answers[question]
-		a.log.result(call, fmt.Sprintf("User has answered your questions: %q=%q.", question, picked), false, nil)
+		a.log.result(call, fmt.Sprintf("User has answered your questions: %q=%q.", question, picked), false, map[string]any{"answers": ans.Answers})
 		for _, o := range r.Options {
 			if o.Name == picked {
 				return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": o.ID}}, nil
