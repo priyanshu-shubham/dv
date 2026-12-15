@@ -315,7 +315,7 @@ function splitSaid(said) {
 // after one - and the mode it went in, which the page did not put there.
 const VIA = /<via app="([^"]*)">[\s\S]*?<\/via>/;
 const NOTES = /\n?<(via|mode) [^>]*>[\s\S]*?<\/\1>/g;
-const withoutVia = (text) => text.replace(NOTES, "").replace(/\n*<dv-context>\n*<\/dv-context>\s*$/, "");
+const withoutVia = (text = "") => text.replace(NOTES, "").replace(/\n*<dv-context>\n*<\/dv-context>\s*$/, "");
 
 function Chip({ kind, path, lines, label, title, on, onClick, onRemove }) {
   const name = label || splitPath(path)[1];
