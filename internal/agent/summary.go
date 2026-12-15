@@ -70,6 +70,29 @@ var shownFile = regexp.MustCompile(`!\[([^\]\n]*)\]\([^)\s]*(?:\s+"[^"\n]*")?\)`
 // the end the latest title and prompt. Titles further back are earlier's.
 const summaryEnds = 128 << 10
 
+// headLine bounds a line the start is read whole for: pictures pasted into the
+// first prompt are in its line, at megabytes apiece.
+const headLine = 64 << 20
+
+// wholeLine reads a line and how long it was, or nil for one past limit.
+func wholeLine(rd *bufio.Reader, limit int) ([]byte, int, error) {
+	var line []byte
+	n := 0
+	for {
+		part, err := rd.ReadSlice('\n')
+		n += len(part)
+		if n <= limit {
+			line = append(line, part...)
+		}
+		if err != bufio.ErrBufferFull {
+			if n > limit {
+				line = nil
+			}
+			return line, n, err
+		}
+	}
+}
+
 // summarize reads a transcript's list row, or reports that it is not a
 // conversation - one with nothing said in it yet, say.
 func summarize(path string) (Session, bool) {
@@ -84,33 +107,34 @@ func summarize(path string) (Session, bool) {
 	}
 	s := Session{Updated: fi.ModTime()}
 
-	head := make([]byte, min(fi.Size(), summaryEnds))
-	if _, err := io.ReadFull(f, head); err != nil {
-		return Session{}, false
-	}
-	tail := head
-	if fi.Size() > summaryEnds {
-		tail = make([]byte, summaryEnds)
-		if _, err := f.ReadAt(tail, fi.Size()-summaryEnds); err != nil {
-			return Session{}, false
+	first := ""
+	rd := bufio.NewReaderSize(f, 64<<10)
+	for read := 0; read < summaryEnds && (s.Cwd == "" || first == ""); {
+		line, n, err := wholeLine(rd, headLine)
+		read += n
+		eachLine(line, func(r *rawEntry) bool {
+			if s.Cwd == "" && r.Cwd != "" {
+				s.Cwd, s.Branch = r.Cwd, r.GitBranch
+			}
+			if first == "" {
+				if first = promptOf(r); first != "" {
+					s.started, _ = time.Parse(time.RFC3339, r.Timestamp)
+				}
+			}
+			return false
+		})
+		if err != nil {
+			break
 		}
-		// Cut back to whole lines at both edges.
-		head = head[:bytes.LastIndexByte(head, '\n')+1]
-		tail = tail[bytes.IndexByte(tail, '\n')+1:]
 	}
 
-	first := ""
-	eachLine(head, func(r *rawEntry) bool {
-		if s.Cwd == "" && r.Cwd != "" {
-			s.Cwd, s.Branch = r.Cwd, r.GitBranch
-		}
-		if first == "" {
-			if first = promptOf(r); first != "" {
-				s.started, _ = time.Parse(time.RFC3339, r.Timestamp)
-			}
-		}
-		return s.Cwd == "" || first == ""
-	})
+	tail := make([]byte, min(fi.Size(), summaryEnds))
+	if _, err := f.ReadAt(tail, fi.Size()-int64(len(tail))); err != nil {
+		return Session{}, false
+	}
+	if fi.Size() > summaryEnds {
+		tail = tail[bytes.IndexByte(tail, '\n')+1:]
+	}
 	said := func(text, by string) {
 		// What went with a message from dv is not what was said.
 		text, _, _ = strings.Cut(text, "<dv-context>")

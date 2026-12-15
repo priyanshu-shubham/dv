@@ -867,6 +867,19 @@ func TestSummaryTakesTheLatestTitleAndTheFirstPrompt(t *testing.T) {
 	}
 }
 
+func TestSummaryReadsAFirstPromptWithAPictureWhole(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	asked := user("u1", "", "")
+	asked["message"].(map[string]any)["content"] = []any{
+		map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": strings.Repeat("A", 3*summaryEnds)}},
+		text("what is this?"),
+	}
+	os.WriteFile(path, []byte(line(t, map[string]any{"type": "queue-operation"})+line(t, asked)+line(t, assistant("a1", "u1", "msg_1", text("A cat.")))), 0o644)
+	if s, ok := summarize(path); !ok || s.Prompt != "what is this?" || s.Cwd != "/repo" || !s.replied {
+		t.Fatalf("summary %+v, listed %v", s, ok)
+	}
+}
+
 func TestSummarySentIsTheLastPromptsTime(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "s.jsonl")
 	at := func(e map[string]any, ts string) map[string]any { e["timestamp"] = ts; return e }
