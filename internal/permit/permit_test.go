@@ -304,3 +304,23 @@ func TestRunHookFindsTheRepositorysDV(t *testing.T) {
 		t.Fatal("still announced after unannouncing")
 	}
 }
+
+func TestElicitation(t *testing.T) {
+	e := Elicitation{Schema: json.RawMessage(`{"properties":{"ok":{"type":"boolean"},"level":{"type":"string","default":"low"},"why":{"type":"string"}},"required":["ok","level"]}`)}
+	content, ok := e.Defaults()
+	if !ok || content["ok"] != false || content["level"] != "low" || len(content) != 2 {
+		t.Fatalf("defaults %v %v", content, ok)
+	}
+	e.Schema = json.RawMessage(`{"properties":{"to":{"type":"string"}},"required":["to"]}`)
+	if _, ok := e.Defaults(); ok {
+		t.Fatal("a required field with no default could be answered from a notice")
+	}
+
+	if r := ElicitResult(&Answer{}); r["action"] != "decline" {
+		t.Fatalf("no answered %v", r)
+	}
+	r := ElicitResult(&Answer{Allow: true, Content: map[string]any{"to": "x"}})
+	if r["action"] != "accept" || r["content"].(map[string]any)["to"] != "x" {
+		t.Fatalf("yes answered %v", r)
+	}
+}

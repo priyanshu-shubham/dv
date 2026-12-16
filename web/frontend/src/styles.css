@@ -10299,6 +10299,72 @@ button.ghost.composer-add {
   padding: 10px 14px;
 }
 
+.file-body.elicit {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px;
+}
+
+.elicit-message {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.elicit-url {
+  overflow-wrap: anywhere;
+  font-size: var(--fs-sm);
+}
+
+.elicit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.elicit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.elicit-field.check {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  column-gap: 8px;
+  cursor: pointer;
+}
+
+.elicit-field.check > .elicit-desc {
+  grid-column: 2;
+}
+
+.elicit-label {
+  color: var(--fg-2);
+  font-size: var(--fs-sm);
+}
+
+.elicit-desc {
+  color: var(--fg-3);
+  font-size: var(--fs-xs);
+}
+
+.elicit-multi {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+
+.elicit-multi > .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
 .prompt-fields > div {
   display: grid;
   grid-template-columns: minmax(80px, max-content) minmax(0, 1fr);

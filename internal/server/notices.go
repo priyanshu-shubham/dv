@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -145,7 +146,7 @@ func (s *Server) doneNotice(a agent.Activity) notify.Notice {
 func (s *Server) askNotice(r Asked) notify.Notice {
 	n := notify.Notice{
 		ID: r.ID, Kind: notify.Ask, Session: r.Session, Request: r.ID,
-		Title: "Claude wants to " + r.Headline, Where: r.Title,
+		Title: cmp.Or(r.By, "Claude") + " wants to " + r.Headline, Where: r.Title,
 	}
 	n.Body, n.Format = askBody(r.Request)
 	n.Body = redacted(n.Body)
@@ -221,6 +222,10 @@ func askBody(r *permit.Request) (string, string) {
 			}
 		}
 		return strings.Join(lines, "\n"), ""
+	case permit.ElicitTool:
+		var e permit.Elicitation
+		json.Unmarshal(r.Input, &e)
+		return strings.TrimSpace(e.Message + "\n" + e.URL), ""
 	}
 	return string(r.Input), notify.Code
 }
@@ -229,6 +234,20 @@ func askBody(r *permit.Request) (string, string) {
 // or a lone question's, picked from. A question taking several answers, or
 // one of several questions, is answered in dv.
 func (s *Server) choices(r *permit.Request) ([]string, func(int) error) {
+	if r.Tool == permit.ElicitTool {
+		var e permit.Elicitation
+		json.Unmarshal(r.Input, &e)
+		content, ok := e.Defaults()
+		if !ok {
+			return nil, nil
+		}
+		if e.Mode == "url" {
+			content = nil
+		}
+		return []string{"Accept", "Decline"}, func(i int) error {
+			return s.answer(r.ID, permit.Answer{Allow: i == 0, Content: content})
+		}
+	}
 	if r.Tool != "AskUserQuestion" {
 		labels := make([]string, len(r.Options))
 		for i, o := range r.Options {

@@ -870,6 +870,30 @@ func (p *proc) control(id string, raw json.RawMessage) {
 		}
 		p.respond(id, out)
 
+	case "elicitation":
+		var e struct {
+			Server  string          `json:"mcp_server_name"`
+			Message string          `json:"message"`
+			Mode    string          `json:"mode"`
+			URL     string          `json:"url"`
+			Schema  json.RawMessage `json:"requested_schema"`
+			Order   []string        `json:"property_order"`
+		}
+		json.Unmarshal(raw, &e)
+		input, _ := json.Marshal(permit.Elicitation{Server: e.Server, Message: e.Message, Mode: e.Mode, URL: e.URL, Schema: e.Schema, Order: e.Order})
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		p.mu.Lock()
+		p.asks[id] = cancel
+		p.mu.Unlock()
+		a := p.broker.Put(ctx, &permit.Request{Session: p.id, By: e.Server, Tool: permit.ElicitTool, Input: input})
+		p.mu.Lock()
+		delete(p.asks, id)
+		p.mu.Unlock()
+		if a != nil {
+			p.respond(id, permit.ElicitResult(a))
+		}
+
 	default:
 		p.write(map[string]any{
 			"type":     "control_response",

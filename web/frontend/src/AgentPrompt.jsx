@@ -16,6 +16,8 @@ import { reloadSecrets } from "./secrets.js";
 
 // The request dv's gateway puts over what looks like a secret (permit.SecretsTool).
 const SECRETS = "dv:secrets";
+// An MCP server asking mid-call (permit.ElicitTool): a form, or a page to open.
+const ELICIT = "dv:elicitation";
 
 const NO_COMMENTS = [];
 
@@ -164,6 +166,10 @@ export function Request({
   const secrets = req.tool === SECRETS;
   const [names, setNames] = useState(() => (req.input?.found || []).map((f) => f.name));
   const [quiet, setQuiet] = useState(false);
+  const eliciting = req.tool === ELICIT;
+  const fields = useMemo(() => (eliciting ? formFields(req.input) : []), [eliciting, req.input]);
+  const [values, setValues] = useState(() => Object.fromEntries(fields.map((f) => [f.name, f.initial])));
+  const noted = !secrets && !eliciting;
   const manyQuestions = asking && (req.input?.questions?.length || 0) > 1;
   const options = req.options;
   const modeOption = options.findIndex((o) => o.mode === "acceptEdits");
@@ -200,9 +206,19 @@ export function Request({
         if (!o.allow && names.some((n) => !n)) return setError("Each needs a name to be masked as.");
         return answer({ allow: o.allow, names: o.allow ? [] : names, quiet }).then(() => o.allow || reloadSecrets());
       }
+      if (eliciting) {
+        if (!o.allow) return answer({ allow: false });
+        if (req.input?.mode === "url") {
+          window.open(req.input.url, "_blank", "noopener,noreferrer");
+          return answer({ allow: true });
+        }
+        const [content, problem] = formContent(fields, values);
+        if (problem) return setError(problem);
+        return answer({ allow: true, content });
+      }
       answer({ allow: o.allow, note: withComments(note, comments, req), suggestion: o.suggestion });
     },
-    [options, answer, note, comments, req, secrets, names, quiet],
+    [options, answer, note, comments, req, secrets, names, quiet, eliciting, fields, values],
   );
 
   // Each request is met at Yes, held off for a moment when it shows and again
@@ -232,6 +248,15 @@ export function Request({
         } else if (e.key === "Escape" && onLater && !isTyping(e.target)) onLater();
         return;
       }
+      // The form's fields keep their own keys, Enter in one accepting as a form's would.
+      if (eliciting && e.target.matches?.("input, select, textarea") && bodyRef.current?.contains(e.target)) {
+        if (e.key === "Enter" && !e.shiftKey && e.target.tagName === "INPUT" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+          e.preventDefault();
+          e.stopPropagation();
+          choose(0);
+        } else if (!isTyping(e.target) && e.key.length === 1) e.stopPropagation(); // a ticked box's Space, kept from the page's shortcuts
+        return;
+      }
       // Any other text box has its own keys: a comment's Ctrl+Enter saves it.
       const t = noteRef.current;
       const inNote = e.target === t;
@@ -258,7 +283,7 @@ export function Request({
         else handled = false;
       } else if (e.key === "Enter") choose(selRef.current);
       else if (e.key === "Tab" && e.shiftKey && modeOption >= 0) choose(modeOption);
-      else if (e.key === "Tab") noteRef.current?.focus({ preventScroll: true });
+      else if (e.key === "Tab") (noteRef.current || bodyRef.current?.querySelector("input, select, textarea"))?.focus({ preventScroll: true });
       else if (e.key === "Escape") {
         if (onLater) onLater();
         else handled = false;
@@ -280,7 +305,7 @@ export function Request({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [active, asking, options.length, modeOption, choose, onLater]);
+  }, [active, asking, eliciting, options.length, modeOption, choose, onLater]);
 
   return (
     <>
@@ -303,6 +328,21 @@ export function Request({
             <input type="checkbox" className="tick" checked={quiet} onChange={(e) => setQuiet(e.target.checked)} />
             Don't ask again in this session
           </label>
+        </div>
+      ) : eliciting ? (
+        <div className="prompt-body" ref={bodyRef}>
+          <div className="file prompt-card">
+            <div className="file-body elicit">
+              <p className="elicit-message">{req.input?.message}</p>
+              {req.input?.mode === "url" ? (
+                <a className="elicit-url mono" href={req.input.url} target="_blank" rel="noopener noreferrer">
+                  {req.input.url}
+                </a>
+              ) : (
+                <ElicitForm fields={fields} values={values} onChange={(name, v) => (setError(""), setValues((vs) => ({ ...vs, [name]: v })))} />
+              )}
+            </div>
+          </div>
         </div>
       ) : (
         <div className="prompt-body" ref={bodyRef}>
@@ -330,7 +370,7 @@ export function Request({
           dock={dock}
           question={question(req, what)}
           options={options}
-          said={said}
+          said={noted ? said : ""}
           plan={req.tool === "ExitPlanMode"}
           safeFirst={secrets}
           busy={busy}
@@ -348,14 +388,14 @@ export function Request({
               <div className="prompt-options" role="listbox" tabIndex={-1} ref={listRef} aria-activedescendant={`opt-${req.id}-${sel}`}>
                 {options.map((o, i) => {
                   const no = req.tool === "ExitPlanMode" ? "keep planning" : `stops ${who}`;
-                  const hint = secrets ? secretsHint(o) : optionHint(o, said, no);
+                  const hint = secrets ? secretsHint(o) : eliciting ? elicitHint(o, req, fields) : optionHint(o, said, no);
                   return (
                     <button
                       key={i}
                       id={`opt-${req.id}-${i}`}
                       role="option"
                       aria-selected={i === sel}
-                      className={cx("palette-row", "prompt-option", i === sel && "on", !o.allow && !secrets && "no")}
+                      className={cx("palette-row", "prompt-option", i === sel && "on", !o.allow && noted && "no")}
                       disabled={busy}
                       // Not mouseenter: that also fires when a scroll carries a row
                       // under a pointer at rest, which would change what Enter answers.
@@ -371,7 +411,7 @@ export function Request({
                   );
                 })}
               </div>
-              {!secrets && (
+              {noted && (
                 <label className="prompt-note">
                   <span className="badge" title="Tab">
                     ⇥
@@ -406,9 +446,14 @@ export function Request({
                 <span>
                   <kbd>Enter</kbd> {asking ? "pick" : "answer"}
                 </span>
-                {!secrets && (
+                {noted && (
                   <span>
                     <kbd>Tab</kbd> note
+                  </span>
+                )}
+                {eliciting && fields.length > 0 && (
+                  <span>
+                    <kbd>Tab</kbd> fields
                   </span>
                 )}
                 {onLater && (
@@ -1087,6 +1132,8 @@ function describe(req) {
       return { verb: "ask you", target: "" };
     case SECRETS:
       return { verb: "send what looks like a secret", target: "" };
+    case ELICIT:
+      return { verb: "check with you", target: "" };
   }
   const mcp = /^mcp__(.+?)__(.+)$/.exec(req.tool);
   if (mcp) return { verb: "use", target: `${mcp[1]}: ${mcp[2]}` };
@@ -1112,8 +1159,137 @@ function question(req, what) {
       return "Start on this plan?";
     case SECRETS:
       return (req.input?.found?.length || 0) > 1 ? "Mask these before they are sent?" : "Mask this before it is sent?";
+    case ELICIT:
+      if (req.input?.mode === "url") return "Open this page?";
+      return formFields(req.input).length ? "Send these answers?" : "Go ahead?";
   }
   return "Allow this?";
+}
+
+function elicitHint(o, req, fields) {
+  const server = req.input?.server || "the server";
+  if (!o.allow) return `tells ${server} no`;
+  if (req.input?.mode === "url") return "opens it in a new tab";
+  return fields.length ? `sends what you filled in to ${server}` : `tells ${server} yes`;
+}
+
+// formFields reads an elicitation's form: MCP's flat schema of strings,
+// numbers, booleans and choices, in the order the server gave them.
+function formFields(input) {
+  const props = input?.schema?.properties || {};
+  const required = new Set(input?.schema?.required || []);
+  const names = [...new Set([...(input?.order || []), ...Object.keys(props)])].filter((n) => props[n]);
+  return names.map((name) => {
+    const p = props[name];
+    const choices = (list, names) => (list ? list.map((v, i) => ({ value: v, label: names?.[i] ?? String(v) })) : null);
+    const oneOf = (alts) => alts && alts.map((a) => ({ value: a.const, label: a.title ?? String(a.const) }));
+    const options = choices(p.enum, p.enumNames) || oneOf(p.oneOf || p.anyOf);
+    const multi = p.type === "array" ? choices(p.items?.enum, p.items?.enumNames) || oneOf(p.items?.anyOf || p.items?.oneOf) || [] : null;
+    const kind = multi ? "multi" : options ? "choice" : p.type === "boolean" ? "boolean" : p.type === "number" || p.type === "integer" ? "number" : "text";
+    const initial = p.default ?? (kind === "boolean" ? false : kind === "multi" ? [] : "");
+    return { name, kind, label: p.title || name, description: p.description, required: required.has(name), options: multi || options, schema: p, initial };
+  });
+}
+
+// formContent is the form as the server takes it, or what keeps it from going.
+function formContent(fields, values) {
+  const content = {};
+  for (const f of fields) {
+    let v = values[f.name];
+    const empty = v === "" || v == null || (Array.isArray(v) && !v.length);
+    if (empty) {
+      if (f.required) return [null, `${f.label} is needed.`];
+      continue;
+    }
+    if (f.kind === "number") {
+      v = Number(v);
+      if (!Number.isFinite(v) || (f.schema.type === "integer" && !Number.isInteger(v))) return [null, `${f.label} needs ${f.schema.type === "integer" ? "a whole number" : "a number"}.`];
+      if (v < (f.schema.minimum ?? -Infinity) || v > (f.schema.maximum ?? Infinity)) return [null, `${f.label} is out of range.`];
+    }
+    if (f.kind === "text" && v.length < (f.schema.minLength ?? 0)) return [null, `${f.label} needs at least ${f.schema.minLength} characters.`];
+    content[f.name] = v;
+  }
+  return [content, ""];
+}
+
+// ElicitForm is an MCP server's form, a field a row as Settings has them.
+function ElicitForm({ fields, values, onChange }) {
+  if (!fields.length) return null;
+  return (
+    <div className="elicit-form">
+      {fields.map((f) => {
+        const v = values[f.name];
+        const set = (x) => onChange(f.name, x);
+        const label = (
+          <span className="elicit-label">
+            {f.label}
+            {!f.required && <span className="dim"> optional</span>}
+          </span>
+        );
+        let control;
+        if (f.kind === "boolean") {
+          return (
+            <label key={f.name} className="elicit-field check">
+              <input type="checkbox" className="tick" checked={!!v} onChange={(e) => set(e.target.checked)} />
+              {label}
+              {f.description && <span className="elicit-desc">{f.description}</span>}
+            </label>
+          );
+        }
+        if (f.kind === "multi") {
+          control = (
+            <span className="elicit-multi">
+              {f.options.map((o) => (
+                <label key={String(o.value)} className="check">
+                  <input
+                    type="checkbox"
+                    className="tick"
+                    checked={v.includes(o.value)}
+                    onChange={(e) => set(e.target.checked ? [...v, o.value] : v.filter((x) => x !== o.value))}
+                  />
+                  {o.label}
+                </label>
+              ))}
+            </span>
+          );
+        } else if (f.kind === "choice") {
+          control = (
+            <select value={v === "" ? "" : String(v)} onChange={(e) => set(f.options.find((o) => String(o.value) === e.target.value)?.value ?? "")}>
+              {!f.required || v === "" ? <option value="">Choose…</option> : null}
+              {f.options.map((o) => (
+                <option key={String(o.value)} value={String(o.value)}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          );
+        } else {
+          const type = f.kind === "number" ? "number" : { email: "email", uri: "url", date: "date" }[f.schema.format] || "text";
+          control = (
+            <input
+              type={type}
+              value={v}
+              maxLength={f.schema.maxLength}
+              min={f.schema.minimum}
+              max={f.schema.maximum}
+              step={f.schema.type === "integer" ? 1 : "any"}
+              spellCheck={false}
+              onChange={(e) => set(e.target.value)}
+            />
+          );
+        }
+        // Several boxes can't sit in one label.
+        const Row = f.kind === "multi" ? "div" : "label";
+        return (
+          <Row key={f.name} className="elicit-field">
+            {label}
+            {control}
+            {f.description && <span className="elicit-desc">{f.description}</span>}
+          </Row>
+        );
+      })}
+    </div>
+  );
 }
 
 function secretsHint(o) {

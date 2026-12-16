@@ -67,6 +67,13 @@ func (r *Request) what() (verb, target string, path, many bool) {
 		return "ask you", "", false, false
 	case SecretsTool:
 		return "send what looks like a secret", "", false, false
+	case ElicitTool:
+		var e Elicitation
+		json.Unmarshal(r.Input, &e)
+		if e.Mode == "url" {
+			return "have you open a page", "", false, false
+		}
+		return "check with you", "", false, false
 	}
 	if m := mcpTool.FindStringSubmatch(r.Tool); m != nil {
 		return "use", m[1] + ": " + m[2], false, false
@@ -93,6 +100,9 @@ func (r *Request) options() []Option {
 	// Masked first, so a quick Enter or an unread notice is the safe answer.
 	if r.Tool == SecretsTool {
 		return []Option{{Label: "Mask and send"}, {Label: "Send as is", Allow: true}}
+	}
+	if r.Tool == ElicitTool {
+		return []Option{{Label: "Accept", Allow: true}, {Label: "Decline"}}
 	}
 	plan := r.Tool == "ExitPlanMode"
 	var offers []Option

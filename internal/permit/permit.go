@@ -44,6 +44,63 @@ type Request struct {
 // they are, and a no masks them.
 const SecretsTool = "dv:secrets"
 
+// ElicitTool is an MCP server asking the reader something mid-call, over a
+// session dv runs: Input is an Elicitation, and By the server.
+const ElicitTool = "dv:elicitation"
+
+// Elicitation is what the server asks: a form to fill, which may have no
+// fields and be a bare yes or no, or a page to open (mode "url").
+type Elicitation struct {
+	Server  string          `json:"server"`
+	Message string          `json:"message"`
+	Mode    string          `json:"mode,omitempty"`
+	URL     string          `json:"url,omitempty"`
+	Schema  json.RawMessage `json:"schema,omitempty"`
+	Order   []string        `json:"order,omitempty"`
+}
+
+// ElicitResult is the reader's answer as the server takes it. A no declines
+// rather than cancels: the reader saw the question and said no.
+func ElicitResult(a *Answer) map[string]any {
+	if !a.Allow {
+		return map[string]any{"action": "decline"}
+	}
+	r := map[string]any{"action": "accept"}
+	if a.Content != nil {
+		r["content"] = a.Content
+	}
+	return r
+}
+
+// Defaults is the content a form is accepted with where nothing is filled in,
+// as from a notice: each field's default, a boolean otherwise false. False
+// means a required field has neither, so it can only be answered in the page.
+func (e *Elicitation) Defaults() (map[string]any, bool) {
+	var s struct {
+		Properties map[string]struct {
+			Type    string `json:"type"`
+			Default any    `json:"default"`
+		} `json:"properties"`
+		Required []string `json:"required"`
+	}
+	json.Unmarshal(e.Schema, &s)
+	out := map[string]any{}
+	for k, p := range s.Properties {
+		switch {
+		case p.Default != nil:
+			out[k] = p.Default
+		case p.Type == "boolean":
+			out[k] = false
+		}
+	}
+	for _, k := range s.Required {
+		if _, ok := out[k]; !ok {
+			return nil, false
+		}
+	}
+	return out, true
+}
+
 // Answer is the reader's decision on a request.
 type Answer struct {
 	Allow bool   `json:"allow"`
@@ -60,6 +117,8 @@ type Answer struct {
 	// Annotations go with them, by question: { notes, preview }, the reader's
 	// note on the answer and the drawing of the option picked.
 	Annotations map[string]json.RawMessage `json:"annotations,omitempty"`
+	// Content answers an ElicitTool form: its fields' values, by name.
+	Content map[string]any `json:"content,omitempty"`
 }
 
 // hookInput is the part of a hook's stdin dv reads.
