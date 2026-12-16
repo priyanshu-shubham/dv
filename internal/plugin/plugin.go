@@ -62,6 +62,10 @@ type Action struct {
 	Mode      string `json:"mode,omitempty"`
 	Temporary bool   `json:"temporary,omitempty"`
 	Close     bool   `json:"close,omitempty"`
+	// Input is an action the page runs on something of its own, such as an
+	// item to send: never on a schedule, nor from Settings. A prompt with
+	// {{input}} in it is one.
+	Input bool `json:"input,omitempty"`
 }
 
 // Script is a program in the plugin's folder that its agents may run, told
@@ -210,6 +214,9 @@ func (m *Manifest) check(root string) error {
 		if m.Actions[i].Name == "" {
 			m.Actions[i].Name = a.ID
 		}
+		if strings.Contains(a.Prompt, "{{input}}") {
+			m.Actions[i].Input = true
+		}
 	}
 	for i, s := range m.Scripts {
 		if strings.TrimSpace(s.Run) == "" {
@@ -258,13 +265,60 @@ type State struct {
 	Granted  []string               `json:"granted,omitempty"`
 	Settings map[string]any         `json:"settings,omitempty"`
 	Actions  map[string]ActionState `json:"actions,omitempty"`
+	// Where its actions run, unless one says otherwise: a folder's path, or
+	// Home for its own; and in what permission mode.
+	Folder string `json:"folder,omitempty"`
+	Mode   string `json:"mode,omitempty"`
+	// Places, when set, are where it shows in place of its manifest's.
+	Places []string `json:"places,omitempty"`
 }
 
-// ActionState is where and how often the user has an action run on its own.
+// ActionState is the user's say on one action: its own folder or mode over
+// the plugin's, and how often it runs on its own.
 type ActionState struct {
 	Folder string `json:"folder,omitempty"`
 	Every  *int   `json:"every,omitempty"` // nil keeps the manifest's
 	Mode   string `json:"mode,omitempty"`
+}
+
+// Home is the folder a plugin's actions run in when they need no repository:
+// one of its own that dv keeps, which the hub serves at /~<id>/ though it is
+// not on the folder list.
+const Home = "*"
+
+// HomeDir is plugin id's own folder.
+func HomeDir(id string) (string, error) {
+	dir, err := store.DataDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "plugins", id, "home"), nil
+}
+
+// HomeSlug is where the hub serves plugin id's own folder; it can be no
+// folder's slug, those having no ~.
+func HomeSlug(id string) string { return "~" + id }
+
+// HomeOf is the plugin whose own folder slug is, "" for none.
+func HomeOf(slug string) string {
+	id, ok := strings.CutPrefix(slug, "~")
+	if !ok || !validID.MatchString(id) {
+		return ""
+	}
+	return id
+}
+
+// Where is the folder action a of plugin id runs in, as the user set it: a
+// path, "" for none picked.
+func (st State) Where(id string, a Action) string {
+	f := st.Actions[a.ID].Folder
+	if f == "" {
+		f = st.Folder
+	}
+	if f == Home {
+		f, _ = HomeDir(id)
+	}
+	return f
 }
 
 // Env is what a plugin's command runs with: which plugin, its folder, and

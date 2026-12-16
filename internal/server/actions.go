@@ -30,6 +30,9 @@ type actionRun struct {
 	Mode      string `json:"mode"`
 	Temporary bool   `json:"temporary"`
 	Close     bool   `json:"close"` // once its turn is done, unless it failed
+	// Input is a plugin command's, from its page: on its stdin, and in
+	// $DV_PLUGIN_INPUT when small enough for the environment.
+	Input []byte `json:"-"`
 }
 
 // ranAction is what is kept of an action until its session's turn is done,

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -114,6 +115,12 @@ func (s *Server) runCommand(a actionRun, argv ...string) error {
 	cmd.Dir = s.repo.Root
 	cmd.Env = append(os.Environ(), "DV_REPO="+s.repo.MainRoot(), "DV_WORKTREE="+s.repo.Root, "DV_BRANCH="+s.repo.Head().Branch)
 	cmd.Env = append(cmd.Env, pluginEnv(a.ID)...)
+	if a.Input != nil {
+		cmd.Stdin = bytes.NewReader(a.Input)
+		if len(a.Input) <= 64<<10 {
+			cmd.Env = append(cmd.Env, "DV_PLUGIN_INPUT="+string(a.Input))
+		}
+	}
 	cmd.Stdout, cmd.Stderr = run.out, run.out
 	ownGroup(cmd)
 	// What it started can hold its output open after it ends.

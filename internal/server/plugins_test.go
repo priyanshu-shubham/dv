@@ -56,6 +56,20 @@ func TestPluginsScheduled(t *testing.T) {
 		t.Errorf("set to when asked: %q, want none", got)
 	}
 
+	// One folder for the plugin is every action's; send, run on an item, never runs on its own.
+	set(`{"inbox": {"on": true, "folder": "` + root + `", "actions": {"send": {"every": 5}}}}`)
+	if got := keys(); got != "plugin:inbox:fetch" {
+		t.Errorf("the plugin's folder: %q", got)
+	}
+	home, _ := plugin.HomeDir("inbox")
+	set(`{"inbox": {"on": true, "folder": "*"}}`)
+	if got := keys(); got != "" {
+		t.Errorf("run in its own folder, yet scheduled in another: %q", got)
+	}
+	if s := pluginsScheduled(home, user); len(s) != 1 || s[0].key != "plugin:inbox:fetch" {
+		t.Errorf("in its own folder: %+v", s)
+	}
+
 	set(`{"inbox": {"on": true, "settings": {"who": "me"}, "actions": {"fetch": {"folder": "` + root + `"}}}}`)
 	s := pluginsScheduled(root, user)[0].a
 	if !strings.Contains(s.Prompt, "Fetch for core into me.") || !strings.Contains(s.Prompt, "/api/plugins/inbox/data/") {

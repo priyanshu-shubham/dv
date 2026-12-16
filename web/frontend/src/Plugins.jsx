@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api.js";
 import { boot } from "./boot.js";
-import { IconPlugin, IconRefresh } from "./icons.jsx";
+import { IconBack, IconCheck, IconChevron, IconPlugin, IconRefresh } from "./icons.jsx";
 import { renderMarkdown } from "./markdown.js";
 import { say } from "./Notices.jsx";
-import { Switch } from "./Overlays.jsx";
+import { Setting, Switch } from "./Overlays.jsx";
 import { usePref } from "./prefs.js";
-import { cx } from "./util.js";
+import { copyText, cx } from "./util.js";
 
 // A plugin is a page of the user's, drawn in a frame with an origin of its
 // own (Sandbox, as dv also sends it in a header), so dv's API is out of its
@@ -38,7 +38,16 @@ export function usePlugins() {
   return { data, states: states || {}, setState, on, reload: load };
 }
 
-export const pluginsFor = (plugins, place) => plugins.filter((p) => p.places?.includes(place));
+// pluginsFor are the plugins that show in place: where the user put each in
+// Settings, else where its manifest says.
+export const pluginsFor = (plugins, place, states) => plugins.filter((p) => (states?.[p.id]?.places || p.places)?.includes(place));
+
+// HOME is a plugin's own folder, kept by dv for actions that need no
+// repository, which the hub serves at /~<id>/ (plugin.Home on the server).
+const HOME = "*";
+const homeOf = (plugin) => ({ slug: `~${plugin.id}`, name: `${plugin.name}'s own folder`, path: HOME, place: "", worktreeOf: "", task: false });
+// runsIn is where action a runs, as the user set it: its own pick, else the plugin's.
+const runsIn = (state, a) => state?.actions?.[a.id]?.folder || state?.folder || "";
 
 // PluginIcon is the plugin's own SVG, drawn in the text's colour as dv's marks are.
 export function PluginIcon({ plugin, size = 14 }) {
@@ -175,6 +184,10 @@ async function bridge(method, p, { plugin, state, setState, onOpenSession, watch
     if (!state?.granted?.includes(perm)) throw new Error(`${plugin.name} was not granted "${perm}": turn it off and on again in Settings → Plugins`);
   };
   const folder = async (want) => {
+    if (want === HOME) {
+      if (!inHub) throw new Error(`${plugin.name}'s own folder is the hub's; this dv serves one folder`);
+      return homeOf(plugin);
+    }
     const all = await listFolders();
     if (!want) {
       const here = hereSlug !== null && all.find((f) => f.slug === hereSlug);
@@ -243,8 +256,8 @@ async function bridge(method, p, { plugin, state, setState, onOpenSession, watch
     case "actions.run": {
       const a = plugin.actions?.find((a) => a.id === p.action);
       if (!a) throw new Error(`${plugin.name} has no action "${p.action}" in its plugin.json`);
-      const picked = p.folder || state?.actions?.[a.id]?.folder;
-      if (!picked && hereSlug === null) throw new Error(`Pick a folder for ${a.name} to run in, in Settings → Plugins`);
+      const picked = p.folder || runsIn(state, a);
+      if (!picked && hereSlug === null) throw new Error(`Pick where ${plugin.name} runs, in Settings → Plugins`);
       const f = await folder(picked);
       const d = await api.call(baseOf(f.slug), `/api/plugins/${enc(plugin.id)}/actions/${enc(a.id)}/run`, json("POST", { input: p.input ?? null }));
       if (d.command) return { command: true, folder: f.slug };
@@ -390,16 +403,17 @@ const MODES = [
 
 const describe = (perms, all) => perms.map((p) => `• ${all?.[p] || p}`).join("\n");
 
-// PluginsSettings is Settings → Plugins: what is installed, turned on with
-// what it asks for granted, its settings, and its actions' folders and times.
+const every = (m) => (m === 0 ? "When asked" : m < 60 || m % 60 ? `Every ${m} min` : m === 60 ? "Every hour" : `Every ${m / 60} h`);
+
+// needs is what a plugin turned on lacks before its actions can run, "" for nothing.
+const needs = (p, st) => (p.actions?.length && !st.folder && hereSlug === null && !p.actions.every((a) => st.actions?.[a.id]?.folder) ? "Pick where it runs" : "");
+
+// PluginsSettings is Settings → Plugins: the plugins installed, each turned
+// on from its row, and opened onto a page of its own for the rest.
 export function PluginsSettings() {
   const { data, states, setState, reload } = usePlugins();
-  const [folders, setFolders] = useState([]);
-  useEffect(() => {
-    listFolders().then(setFolders, () => {});
-  }, []);
-  const [running, setRunning] = useState("");
-  if (!data) return <div className="empty">Loading…</div>;
+  const [open, setOpen] = useState(null);
+  if (!data) return null;
   const toggle = (p, on) => {
     const commands = (p.actions || []).filter((a) => a.command).map((a) => `• ${a.command}`);
     const asks = [
@@ -409,120 +423,280 @@ export function PluginsSettings() {
     if (on && asks.length && !confirm(`Turn on ${p.name}?\n\n${asks.join("\n\n")}`)) return;
     setState(p.id, { on, granted: on ? p.permissions || [] : [] });
   };
+  const shown = open && data.plugins.find((p) => p.id === open);
+  if (shown) return <PluginPage p={shown} st={states[shown.id] || {}} setState={setState} permissions={data.permissions} toggle={toggle} onBack={() => setOpen(null)} />;
+  const dir = data.dir || "~/.config/dv/plugins";
+  const prompt = `Write me a dv plugin that <what you want it to do>. Read \`dv api GET /api/plugins/guide\` first, and the examples it names. Put it in ${dir}.`;
+  return (
+    <>
+      <div className="settings-heading">Installed</div>
+      {data.error && (
+        <div className="settings-row">
+          <div className="settings-text">
+            <div className="settings-note prompt-error">{data.error}</div>
+          </div>
+        </div>
+      )}
+      {!data.plugins.length && !data.error && (
+        <div className="settings-row">
+          <div className="settings-text">
+            <div>None yet</div>
+            <div className="settings-note">A plugin you put in its folder shows here, to turn on.</div>
+          </div>
+        </div>
+      )}
+      {data.plugins.map((p) => {
+        const st = states[p.id] || {};
+        const missing = !p.error && st.on && needs(p, st);
+        return (
+          <div
+            key={p.id}
+            className="settings-row plugin-pick"
+            role="button"
+            tabIndex={0}
+            onClick={() => setOpen(p.id)}
+            onKeyDown={(e) => e.key === "Enter" && e.target === e.currentTarget && setOpen(p.id)}
+          >
+            <div className="settings-text">
+              <div className="plugin-name">
+                <PluginIcon plugin={p} />
+                {p.name}
+              </div>
+              <div className={cx("settings-note", p.error ? "prompt-error" : missing && "plugin-needs")}>{p.error || missing || p.description}</div>
+            </div>
+            <span className="settings-actions" onClick={(e) => e.stopPropagation()}>
+              {!p.error && <Switch on={!!st.on} label={`${p.name} on`} onChange={(on) => toggle(p, on)} />}
+            </span>
+            <IconChevron size={12} className="plugin-pick-go" />
+          </div>
+        );
+      })}
+      <div className="settings-heading">Your own</div>
+      <div className="settings-row">
+        <div className="settings-text">
+          <div>Make a plugin</div>
+          <div className="settings-note">
+            Ask an agent for one: the prompt tells it where to learn how. Plugins live in <code>{dir}</code>.
+          </div>
+        </div>
+        <span className="settings-actions">
+          <button className="btn" onClick={() => copyText(prompt).then(() => say("Prompt copied", "Paste it to an agent, saying what the plugin is for"), (e) => say("Could not copy", e.message))}>
+            Copy a prompt
+          </button>
+          <button className="btn" onClick={reload} title="Read the plugins folder again">
+            Look again
+          </button>
+        </span>
+      </div>
+    </>
+  );
+}
+
+// PluginPage is one plugin's settings: where it runs and shows, its own
+// settings, its actions, and what it may do.
+function PluginPage({ p, st, setState, permissions, toggle, onBack }) {
+  const [folders, setFolders] = useState([]);
+  useEffect(() => {
+    listFolders().then(setFolders, () => {});
+  }, []);
+  const [running, setRunning] = useState("");
   const runNow = async (p, a) => {
     setRunning(p.id + a.id);
     try {
-      const picked = states[p.id]?.actions?.[a.id]?.folder;
-      const target = folders.find((x) => (picked ? x.path === picked : x.slug === hereSlug));
-      if (!target) throw new Error("pick a folder for it to run in");
+      const picked = runsIn(st, a);
+      const target = picked === HOME ? homeOf(p) : folders.find((x) => (picked ? x.path === picked : x.slug === hereSlug));
+      if (!target) throw new Error(`pick where ${p.name} runs`);
       await api.call(baseOf(target.slug), `/api/plugins/${enc(p.id)}/actions/${enc(a.id)}/run`, { method: "POST", body: "{}" });
-      say(`${a.name} is running`, `In a new session in ${target.name || target.place}`);
+      say(`${a.name} is running`, a.command ? `Its command, in ${target.name || target.place}` : `In a new session in ${target.name || target.place}`);
     } catch (e) {
       say(`Could not run ${a.name}`, e.message);
     } finally {
       setRunning("");
     }
   };
+  const places = st.places || p.places || [];
+  const shows = places.includes("hub") && places.includes("folder") ? "both" : places.includes("folder") ? "folder" : "hub";
+  const agents = (p.actions || []).some((a) => !a.command);
+  const commands = (p.actions || []).filter((a) => a.command);
+  const where = st.folder === HOME ? "home" : st.folder ? "folder" : "";
+  const whereNote = {
+    home: "Its own folder, which dv keeps for it: for work that needs no repository, as reading mail.",
+    folder: "Its sessions and commands start in this folder.",
+    "": hereSlug !== null ? "This folder, from its page here. On the hub and on a schedule, it needs one picked." : "Pick one for its actions to run, on their own or from its page.",
+  }[where];
   return (
-    <div className="plugin-settings">
-      <p className="settings-note">
-        A plugin is a folder in <code>{data.dir || "~/.config/dv/plugins"}</code> with a <code>plugin.json</code> and a page. An agent can write one for you: <code>dv api GET /api/plugins/guide</code> tells it how.
-        <button className="link" onClick={reload}>
-          Look again
+    <>
+      <div className="plugin-page-head">
+        <button className="ghost back" onClick={onBack} title="Back to Plugins">
+          <IconBack size={13} />
         </button>
-      </p>
-      {data.error && <div className="empty error">{data.error}</div>}
-      {!data.plugins.length && !data.error && <div className="empty">No plugins installed.</div>}
-      {data.plugins.map((p) => {
-        const st = states[p.id] || {};
-        const ungranted = st.on ? (p.permissions || []).filter((x) => !st.granted?.includes(x)) : [];
-        return (
-          <section key={p.id} className="plugin-card">
-            <div className="plugin-card-head">
-              <PluginIcon plugin={p} />
-              <span className="name">{p.name}</span>
-              {p.version && <span className="dim">{p.version}</span>}
-              <span className="spacer" />
-              {!p.error && <Switch on={!!st.on} label={`${p.name} on`} onChange={(on) => toggle(p, on)} />}
-            </div>
-            {p.error ? (
-              <div className="plugin-card-note error">{p.error}</div>
-            ) : (
-              <>
-                {p.description && <div className="plugin-card-note">{p.description}</div>}
-                {!!p.permissions?.length && (
-                  <div className="plugin-card-note">
-                    Asks to: {p.permissions.map((x) => data.permissions?.[x] || x).join("; ")}.
-                    {ungranted.length > 0 && (
-                      <button className="link" onClick={() => toggle(p, true)}>
-                        {" "}
-                        Grant what it now asks for
-                      </button>
-                    )}
-                  </div>
+        <PluginIcon plugin={p} size={16} />
+        <span className="plugin-page-name">{p.name}</span>
+        {p.version && <span className="dim">{p.version}</span>}
+        <span className="spacer" />
+        {!p.error && <Switch on={!!st.on} label={`${p.name} on`} onChange={(on) => toggle(p, on)} />}
+      </div>
+      {(p.error || p.description) && <p className={cx("settings-note plugin-page-about", p.error && "prompt-error")}>{p.error || p.description}</p>}
+
+      {!p.error && st.on && (
+        <>
+          <div className="settings-heading">Where</div>
+          {p.actions?.length > 0 && (
+            <div className="settings-row">
+              <div className="settings-text">
+                <div>Runs in</div>
+                <div className={cx("settings-note", !where && hereSlug === null && "plugin-needs")}>{whereNote}</div>
+              </div>
+              <span className="settings-actions">
+                <select value={st.folder || ""} onChange={(e) => setState(p.id, { folder: e.target.value })} aria-label="Where its actions run">
+                  <option value="">{hereSlug !== null ? "This folder" : "Pick one"}</option>
+                  {inHub && <option value={HOME}>Its own folder</option>}
+                  {folders.map((f) => (
+                    <option key={f.path} value={f.path}>
+                      {f.name || f.place}
+                    </option>
+                  ))}
+                </select>
+                {agents && (
+                  <select value={st.mode || ""} onChange={(e) => setState(p.id, { mode: e.target.value })} aria-label="The permission mode of its sessions">
+                    <option value="">Your default mode</option>
+                    {MODES.map(([id, label]) => (
+                      <option key={id} value={id}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
                 )}
-                {st.on && (p.settings || []).map((s) => <PluginSetting key={s.key} s={s} value={settingsOf(p, st)[s.key]} folders={folders} onChange={(v) => setState(p.id, (x) => ({ settings: { ...x.settings, [s.key]: v } }))} />)}
-                {st.on &&
-                  (p.actions || []).map((a) => {
-                    const as = st.actions?.[a.id] || {};
-                    const set = (patch) => setState(p.id, (x) => ({ actions: { ...x.actions, [a.id]: { ...x.actions?.[a.id], ...patch } } }));
-                    return (
-                      <div key={a.id} className="plugin-action">
-                        <span className="plugin-action-name">{a.name}</span>
-                        <select value={as.folder || ""} onChange={(e) => set({ folder: e.target.value })} title="The folder its session runs in">
-                          <option value="">Pick a folder</option>
-                          {folders.map((f) => (
-                            <option key={f.path} value={f.path}>
-                              {f.name || f.place}
-                            </option>
-                          ))}
-                        </select>
-                        <select
-                          value={as.folder ? String(as.every ?? a.every ?? 0) : "0"}
-                          disabled={!as.folder}
-                          onChange={(e) => set({ every: Number(e.target.value) })}
-                          title={as.folder ? "How often it runs on its own" : "It runs on its own once it has a folder"}
-                        >
-                          {[...new Set([0, 5, 15, 30, 60, 180, 1440, a.every || 0])].sort((x, y) => x - y).map((m) => (
-                            <option key={m} value={m}>
-                              {m === 0 ? "When asked" : m < 60 ? `Every ${m} min` : m % 60 ? `Every ${m} min` : `Every ${m / 60} h`}
-                            </option>
-                          ))}
-                        </select>
-                        <select value={as.mode || ""} onChange={(e) => set({ mode: e.target.value })} title="The permission mode of its session">
-                          <option value="">{a.mode ? `Its own (${a.mode})` : "Your default mode"}</option>
-                          {MODES.map(([id, label]) => (
-                            <option key={id} value={id}>
-                              {label}
-                            </option>
-                          ))}
-                        </select>
-                        <button className="btn" disabled={running === p.id + a.id} onClick={() => runNow(p, a)} title="Run it now, in a new session">
-                          <IconRefresh size={13} />
-                          <span className="btn-label">Run now</span>
-                        </button>
-                      </div>
-                    );
-                  })}
-              </>
-            )}
-          </section>
-        );
-      })}
-    </div>
+              </span>
+            </div>
+          )}
+          {inHub && (
+            <Setting
+              label="Shows"
+              note={{ hub: "Beside Folders, on the hub's top bar.", folder: "In each folder's Plugins mode.", both: "On the hub's top bar, and in each folder's Plugins mode." }[shows]}
+              value={shows}
+              onPick={(v) => setState(p.id, { places: v === "both" ? ["hub", "folder"] : [v] })}
+              choices={[
+                ["hub", "Hub"],
+                ["folder", "Folders"],
+                ["both", "Both"],
+              ]}
+            />
+          )}
+
+          {p.settings?.length > 0 && <div className="settings-heading">Settings</div>}
+          {(p.settings || []).map((s) => (
+            <PluginSetting key={s.key} s={s} value={settingsOf(p, st)[s.key]} folders={folders} onChange={(v) => setState(p.id, (x) => ({ settings: { ...x.settings, [s.key]: v } }))} />
+          ))}
+
+          {p.actions?.length > 0 && <div className="settings-heading">Actions</div>}
+          {(p.actions || []).map((a) => {
+            const as = st.actions?.[a.id] || {};
+            const placed = runsIn(st, a);
+            const kind = a.command ? <code>{a.command}</code> : a.model ? `A new session on ${a.model}` : "A new session";
+            return (
+              <div key={a.id} className="settings-row">
+                <div className="settings-text">
+                  <div>{a.name}</div>
+                  <div className="settings-note plugin-kind">
+                    {kind}
+                    {a.input && " · run from its page, on an item"}
+                  </div>
+                </div>
+                {!a.input && (
+                  <span className="settings-actions">
+                    <select
+                      value={placed ? String(as.every ?? a.every ?? 0) : "0"}
+                      disabled={!placed}
+                      onChange={(e) => setState(p.id, (x) => ({ actions: { ...x.actions, [a.id]: { ...x.actions?.[a.id], every: Number(e.target.value) } } }))}
+                      title={placed ? "How often it runs on its own" : "It runs on its own once it has somewhere to run"}
+                      aria-label={`How often ${a.name} runs`}
+                    >
+                      {[...new Set([0, 5, 15, 30, 60, 180, 1440, a.every || 0])].sort((x, y) => x - y).map((m) => (
+                        <option key={m} value={m}>
+                          {every(m)}
+                        </option>
+                      ))}
+                    </select>
+                    <button className="btn" disabled={running === p.id + a.id} onClick={() => runNow(p, a)} title={a.command ? "Run its command now" : "Run it now, in a new session"}>
+                      <IconRefresh size={13} />
+                      <span className="btn-label">Run now</span>
+                    </button>
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </>
+      )}
+
+      {!p.error && (
+        <>
+          <div className="settings-heading">Access</div>
+          {(p.permissions || []).map((perm) => {
+            const granted = st.on && st.granted?.includes(perm);
+            return (
+              <div key={perm} className="settings-row">
+                <div className="settings-text">
+                  <div>{permissions?.[perm] || perm}</div>
+                </div>
+                <span className="settings-actions">
+                  {granted ? (
+                    <span className="plugin-granted">
+                      <IconCheck size={12} />
+                      Granted
+                    </span>
+                  ) : st.on ? (
+                    <button className="btn" onClick={() => setState(p.id, (x) => ({ granted: [...new Set([...(x.granted || []), perm])] }))}>
+                      Grant
+                    </button>
+                  ) : (
+                    <span className="dim">Asked for</span>
+                  )}
+                </span>
+              </div>
+            );
+          })}
+          {commands.length > 0 && (
+            <div className="settings-row">
+              <div className="settings-text">
+                <div>Runs commands</div>
+                <div className="settings-note plugin-kind">
+                  {commands.map((a) => (
+                    <code key={a.id}>{a.command}</code>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+          <div className="settings-row">
+            <div className="settings-text">
+              <div>Always</div>
+              <div className="settings-note">Its own store of data, notices to you, links, and running its own actions.</div>
+            </div>
+          </div>
+        </>
+      )}
+      <p className="settings-note plugin-page-foot">
+        Its page and <code>plugin.json</code> are in <code>{p.dir}</code>.
+      </p>
+    </>
   );
 }
 
+// PluginSetting is one of a plugin's own settings, as a row of Settings; a
+// long text takes the row's width under its name.
 function PluginSetting({ s, value, folders, onChange }) {
   const [draft, setDraft] = useState(value ?? "");
   useEffect(() => setDraft(value ?? ""), [value]);
-  const commit = () => draft !== value && onChange(s.type === "number" ? Number(draft) : draft);
+  const commit = () => draft !== (value ?? "") && onChange(s.type === "number" ? Number(draft) : draft);
+  const label = s.label || s.key;
   let input;
-  if (s.type === "toggle") input = <Switch on={!!value} label={s.label || s.key} onChange={onChange} />;
+  if (s.type === "toggle") input = <Switch on={!!value} label={label} onChange={onChange} />;
   else if (s.type === "select" || s.type === "folder")
     input = (
-      <select value={value ?? ""} onChange={(e) => onChange(e.target.value)}>
-        <option value="">—</option>
+      <select value={value ?? ""} onChange={(e) => onChange(e.target.value)} aria-label={label}>
+        <option value="">None</option>
         {(s.type === "folder" ? folders.map((f) => [f.path, f.name || f.place]) : (s.options || []).map((o) => [o, o])).map(([v, l]) => (
           <option key={v} value={v}>
             {l}
@@ -530,13 +704,25 @@ function PluginSetting({ s, value, folders, onChange }) {
         ))}
       </select>
     );
-  else if (s.type === "textarea") input = <textarea rows={3} value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={commit} />;
-  else input = <input type={s.type === "number" ? "number" : "text"} value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && commit()} />;
+  else if (s.type === "textarea") input = <textarea rows={3} value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={commit} aria-label={label} />;
+  else
+    input = (
+      <input
+        type={s.type === "number" ? "number" : "text"}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => e.key === "Enter" && commit()}
+        aria-label={label}
+      />
+    );
   return (
-    <label className={cx("plugin-setting", s.type === "toggle" && "inline")}>
-      <span>{s.label || s.key}</span>
-      {input}
-      {s.note && <span className="dim">{s.note}</span>}
-    </label>
+    <div className={cx("settings-row", s.type === "textarea" && "plugin-wide")}>
+      <div className="settings-text">
+        <div>{label}</div>
+        {s.note && <div className="settings-note">{s.note}</div>}
+      </div>
+      {s.type === "textarea" ? input : <span className="settings-actions">{input}</span>}
+    </div>
   );
 }

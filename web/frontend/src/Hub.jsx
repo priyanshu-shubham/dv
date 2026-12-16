@@ -61,7 +61,7 @@ export default function Hub() {
   const [dialog, setDialog] = useState(null);
   // The folders, or one of the plugins turned on for the hub, by id.
   const plugins = usePlugins();
-  const hubPlugins = useMemo(() => pluginsFor(plugins.on, "hub"), [plugins.on]);
+  const hubPlugins = useMemo(() => pluginsFor(plugins.on, "hub", plugins.states), [plugins.on, plugins.states]);
   const [hubView, setHubView] = usePersisted("hubView", "folders");
   const pluginShown = hubPlugins.some((p) => p.id === hubView) ? hubView : null;
   useEffect(() => {

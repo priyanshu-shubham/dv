@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,7 +9,9 @@ import (
 	"net/http"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 
 	"dv/internal/notify"
 	"dv/internal/plugin"
@@ -18,7 +21,7 @@ import (
 // pluginRun is a plugin's action as a kept action runs, its prompt filled in.
 func pluginRun(m plugin.Manifest, a plugin.Action, st plugin.State, input json.RawMessage) keptAction {
 	as := st.Actions[a.ID]
-	mode := as.Mode
+	mode := cmp.Or(as.Mode, st.Mode)
 	if mode == "" && agentMode("", a.Mode) {
 		mode = a.Mode
 	}
@@ -26,10 +29,13 @@ func pluginRun(m plugin.Manifest, a plugin.Action, st plugin.State, input json.R
 	if as.Every != nil {
 		every = *as.Every
 	}
+	if a.Input {
+		every = 0
+	}
 	k := keptAction{
 		ID: "plugin:" + m.ID + ":" + a.ID, Name: m.Name + ": " + a.Name,
 		Model: a.Model, Effort: a.Effort, Mode: mode, Temporary: a.Temporary, Close: a.Close,
-		Every: every, Folder: as.Folder,
+		Every: every, Folder: st.Where(m.ID, a),
 	}
 	if a.Command != "" {
 		k.Kind, k.Command = "command", a.Command
@@ -158,11 +164,18 @@ func (s *Server) handleRunPluginAction(w http.ResponseWriter, r *http.Request) {
 	k := pluginRun(m, *a, st, body.Input)
 	run := actionRun{ID: k.ID, Name: k.Name, Kind: k.Kind, Command: k.Command, Prompt: k.Prompt, Model: k.Model, Effort: k.Effort, Mode: k.Mode, Temporary: k.Temporary, Close: k.Close}
 	if k.Kind == "command" {
+		if len(body.Input) > 0 && string(body.Input) != "null" {
+			run.Input = body.Input
+		}
+		// One run per item, so a second click on another doesn't wait on the first.
+		if a.Input {
+			run.ID += ":" + strconv.FormatInt(time.Now().UnixNano(), 36)
+		}
 		if err := s.runCommand(run); err != nil {
 			writeErr(w, http.StatusConflict, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]string{"command": k.ID})
+		writeJSON(w, http.StatusOK, map[string]string{"command": run.ID})
 		return
 	}
 	id, err := s.startFor(run)

@@ -191,7 +191,7 @@ func (f *Folders) SetCloneInto(dir string) error {
 }
 
 // reservedSlugs are the hub's own paths, and the app's (main.go's withNotices).
-var reservedSlugs = map[string]bool{"api": true, "static": true, "icon": true, "sw.js": true, "manifest.webmanifest": true}
+var reservedSlugs = map[string]bool{"api": true, "static": true, "icon": true, "sw.js": true, "manifest.webmanifest": true, "plugins": true, "plugin-kit": true, "plugin-files": true}
 
 // slugFor names a folder in URLs: the slug it had before, else its base name,
 // numbered past one already taken or retired for another path. Callers hold f.mu.

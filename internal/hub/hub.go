@@ -183,6 +183,9 @@ func (h *Hub) review(slug string) (*review, error) {
 	}
 	f, ok := h.folders.Get(slug)
 	if !ok {
+		f, ok = pluginHome(slug)
+	}
+	if !ok {
 		return nil, fmt.Errorf("no folder at /%s/ in this hub", slug)
 	}
 	if j := h.busy(f.Path); j != nil && (j.Kind == "remove" || j.Kind == "discard") {

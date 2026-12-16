@@ -232,7 +232,7 @@ export default function App() {
   // A folder outside git has nothing to diff, so it opens on its files.
   const folder = meta?.git === false;
   const plugins = usePlugins();
-  const folderPlugins = useMemo(() => pluginsFor(plugins.on, "folder"), [plugins.on]);
+  const folderPlugins = useMemo(() => pluginsFor(plugins.on, "folder", plugins.states), [plugins.on, plugins.states]);
   // Until the list comes, a page left in Plugins stays there rather than flash another mode.
   const hasPlugins = folderPlugins.length > 0 || !plugins.data;
   const modes = useMemo(

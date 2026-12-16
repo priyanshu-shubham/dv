@@ -88,6 +88,7 @@ func (h *Hub) RunSchedules() {
 					h.review(f.Slug)
 				}
 			}
+			h.openDuePluginHomes()
 			select {
 			case <-tick.C:
 			case <-h.stop:

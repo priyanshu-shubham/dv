@@ -25,8 +25,14 @@ and follow-up questions to the agent that graded it).
 
 dv reads the folder each time the list is shown, so there is no install
 step. The user turns a plugin on in Settings → Plugins. That is where they
-grant what it asks for, give it its settings, and pick the folder its actions
-run in and how often.
+grant what it asks for, give it its settings, and choose where it shows. They
+also pick where its actions run and in what permission mode (one choice for
+all of them), and how often each scheduled action runs.
+
+Where actions run is a folder of the user's, or, on the hub, the plugin's own
+folder. dv keeps that one for work that needs no repository, such as reading
+mail, and serves it at `/~<id>/` without listing it among the user's
+folders.
 
 ## plugin.json
 
@@ -57,8 +63,9 @@ run in and how often.
       "temporary": true,
       "close": true
     },
-    { "id": "send", "name": "Send reply", "prompt": "Send this reply as written, then mark the item sent:\n\n{{input}}" },
-    { "id": "sync", "name": "Sync Jira", "every": 10, "command": "python3 \"$DV_PLUGIN_DIR/scripts/jira.py\" sync" }
+    { "id": "send", "name": "Send reply", "model": "<a fast model's id>", "prompt": "Send this reply as written, then mark the item sent:\n\n{{input}}" },
+    { "id": "sync", "name": "Sync Jira", "every": 10, "command": "python3 \"$DV_PLUGIN_DIR/scripts/jira.py\" sync" },
+    { "id": "review", "name": "Post PR review", "input": true, "command": "python3 \"$DV_PLUGIN_DIR/scripts/review.py\"" }
   ],
   "scripts": [
     { "run": "scripts/jira.py search <jql>", "does": "Prints the matching tickets as JSON" }
@@ -67,7 +74,8 @@ run in and how often.
 ```
 
 - `places`: where it shows. `hub` puts it on the hub's top bar. `folder`
-  puts it in each folder's Plugins mode. The default is both.
+  puts it in each folder's Plugins mode. The default is both, and the user
+  can change it in Settings.
 - `permissions`: any of `sessions` (start, list, message and open sessions in
   the user's folders), `tickets` (file and list tickets on a folder's board),
   and `review` (open a pull request for review). The store, notices, links,
@@ -77,21 +85,29 @@ run in and how often.
 - `actions`: prompts run in a new Claude Code session. `{{input}}` is replaced
   by what the page passes, as JSON; without it, the input is added at the end.
   `{{settings.KEY}}` is replaced by a setting's value. `every` is the default
-  interval in minutes. An action runs on its own only once the user picks a
-  folder for it, and they can change the interval or set it to "When asked".
-  The user can also run any action at once with Run now in Settings, and the
-  page can run one whenever it wants with `dv.actions.run`. So give the page
-  a Refresh button rather than relying on the schedule.
-  `mode` may only be `default` or `plan`; the user can pick another mode in
+  interval in minutes. An action runs on its own only once the user has
+  picked where the plugin runs, and they can change the interval or set it to
+  "When asked". The user can also run one at once with Run now in Settings,
+  and the page can run one whenever it wants with `dv.actions.run`. So give
+  the page a Refresh button rather than relying on the schedule.
+  `mode` may only be `default` or `plan`; the user picks another in Settings.
+- An action the page runs on something of its own, such as an item to send,
+  is an `input` action. One whose prompt has `{{input}}` is one already; set
+  `"input": true` on a command. It never runs on a schedule, nor from
   Settings.
-
-- An action with a `command` instead of a `prompt` runs that shell command in
-  the folder, with no agent: quick and cheap, for what a script can do on its
-  own. Its output shows in dv as a command action's does. It runs with
-  `DV_PLUGIN` (the id), `DV_PLUGIN_DIR` (the plugin's folder) and
-  `DV_PLUGIN_FILES` (its files folder, below) set, and writes the store with
-  `dv api` as an agent does. The user sees every command when turning the
-  plugin on.
+- Every run of a prompt action is a new session, which takes a while to
+  start. For a quick one, such as sending a drafted reply, name a fast model
+  in `model` (an id from `GET /api/agent/sessions`), or make it a command
+  when a script can do it.
+- An action with a `command` instead of a `prompt` runs that shell command,
+  with no agent: quick and cheap, for what a script can do on its own. Its
+  output shows in dv as a command action's does. It runs with `DV_PLUGIN`
+  (the id), `DV_PLUGIN_DIR` (the plugin's folder) and `DV_PLUGIN_FILES` (its
+  files folder, below) set, and writes the store with `dv api` as an agent
+  does. The page's input comes as JSON on its stdin, and in
+  `DV_PLUGIN_INPUT` when under 64 KB. Each run of an `input` command is one
+  of its own, so a second item doesn't wait on the first. The user sees
+  every command when turning the plugin on.
 - `scripts`: programs in the plugin's folder that its agents may run, each
   with how to run it from that folder and what it does. dv lists them, with
   the folder's full path, in every action's prompt.
@@ -157,10 +173,10 @@ dv.on("settings", (s) => ...)
 
 await dv.folders()           // [{ slug, name, path, place, worktreeOf, task }]
 
-// Its own actions: a new session in the folder given, the one picked for the
-// action in Settings, or the folder whose page it is.
-await dv.actions.run("fetch")                                 // { session, folder }
-await dv.actions.run("send", { input: item, folder, open: false })
+// Its own actions, in the folder given, else where the user has the plugin
+// run (Settings), else the folder whose page it is.
+await dv.actions.run("fetch")                                 // { session, folder }, or { command: true, folder }
+await dv.actions.run("send", { input: item, open: false })
 
 // "sessions"
 await dv.sessions.start({ folder, prompt, title, model, effort, mode, temporary, open, newTab })
