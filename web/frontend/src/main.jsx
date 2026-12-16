@@ -2,7 +2,7 @@ import { createRoot } from "react-dom/client";
 import App from "./App.jsx";
 import { boot, slug } from "./boot.js";
 import { api } from "./api.js";
-import { BOARD_KEY, OUTPUT_KEY, PHONE_APP, PHONE_FOLDER_KEY, pickSession, TERMINAL_KEY } from "./util.js";
+import { BOARD_KEY, OUTPUT_KEY, PHONE_APP, PHONE_FOLDER_KEY, pickSession, PLUGIN_KEY, REVIEW_KEY, TERMINAL_KEY } from "./util.js";
 
 // A link to a session, as a notice sent to the phone has, opens on it; one to
 // a command action's output, or a terminal, as their notices' have, shows that.
@@ -11,7 +11,11 @@ const linked = params.get("session");
 const output = params.get("output");
 const terminal = params.get("terminal");
 const board = params.has("board");
-if (linked || output || terminal || board) {
+const review = params.get("review");
+const plugin = params.get("plugin");
+if (linked || output || terminal || board || review || plugin) {
+  if (plugin) sessionStorage.setItem(PLUGIN_KEY, plugin);
+  if (boot.page !== "hub" && review) sessionStorage.setItem(REVIEW_KEY, review);
   if (boot.page !== "hub" && /^[0-9a-f-]{36}$/.test(linked)) pickSession(slug, linked);
   if (boot.page !== "hub" && output) sessionStorage.setItem(OUTPUT_KEY, output);
   if (boot.page !== "hub" && terminal) sessionStorage.setItem(TERMINAL_KEY, terminal);

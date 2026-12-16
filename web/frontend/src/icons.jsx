@@ -89,7 +89,8 @@ export const IconPalette = svg(
   { stroke: true },
 );
 export const IconServer = svg(<><rect x="2" y="1.5" width="12" height="5" rx="1.5" /><rect x="2" y="9.5" width="12" height="5" rx="1.5" /><path d="M4.75 4h.01M4.75 12h.01" /></>, { stroke: true });
-export const IconLayers = svg(<path d="M8 2L1.75 5.25 8 8.5l6.25-3.25zM1.75 8.25L8 11.5l6.25-3.25M1.75 11.25L8 14.5l6.25-3.25" />, { stroke: true });
+export const IconPlugin = svg(<path d="M5.75 1.75v3M10.25 1.75v3M3.75 4.75h8.5v2.5a4.25 4.25 0 0 1-8.5 0zM8 11.5v2.75" />, { stroke: true });
+export const IconLayers =svg(<path d="M8 2L1.75 5.25 8 8.5l6.25-3.25zM1.75 8.25L8 11.5l6.25-3.25M1.75 11.25L8 14.5l6.25-3.25" />, { stroke: true });
 export const IconDownload = svg(<path d="M8 2v8.5M4.5 7L8 10.5 11.5 7M2.5 13.5h11" />, { stroke: true });
 export const IconBranch = svg(<><circle cx="4" cy="3.5" r="1.8" /><circle cx="4" cy="12.5" r="1.8" /><circle cx="12" cy="6" r="1.8" /><path d="M4 5.3v5.4M12 7.8c0 2-1.5 2.9-4 3.2" /></>, { stroke: true });
 export const IconCommit = svg(<><circle cx="8" cy="8" r="2.75" /><path d="M1.5 8h3.75M10.75 8h3.75" /></>, { stroke: true });

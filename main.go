@@ -426,7 +426,7 @@ func serve(ln net.Listener, handler http.Handler, key string) error {
 		handler = server.RequireKey(handler, key, local)
 		fmt.Printf("  asking browsers for its key\n\n")
 	}
-	handler = server.Compress(handler)
+	handler = server.Compress(server.SameOrigin(handler))
 	if gw := startGateway(ln); gw != nil {
 		handler = withGateway(gw, handler)
 	}

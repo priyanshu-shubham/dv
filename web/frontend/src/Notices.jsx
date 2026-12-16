@@ -8,7 +8,7 @@ import { Toaster, toast } from "sonner";
 import { api, RESTART_KEY } from "./api.js";
 import { boot, slug } from "./boot.js";
 import { AgentIcon, IconCheck, IconX } from "./icons.jsx";
-import { BOARD_KEY, byLastSent, cx, OUTPUT_KEY, PHONE_APP, TERMINAL_KEY, useMedia } from "./util.js";
+import { BOARD_KEY, byLastSent, cx, OUTPUT_KEY, PHONE_APP, PLUGIN_KEY, TERMINAL_KEY, useMedia } from "./util.js";
 
 const DONE_MS = 8000;
 // A request is two pulses, a turn's end a tick.
@@ -387,7 +387,7 @@ function usePresence() {
 // terminals. In the phone app a
 // request is answered in its session, so that is where its notice goes. It
 // returns the notices open.
-export function useNotices({ looking, asking: askOpen, desktop, review, open, go, output, terminal, board, phone, buzz, sound }) {
+export function useNotices({ looking, asking: askOpen, desktop, review, open, go, output, terminal, board, plugin, phone, buzz, sound }) {
   usePresence();
   const [notices, setNotices] = useState([]);
   useEffect(() => api.notices(PAGE, (e) => setNotices(e.notices)), []);
@@ -395,7 +395,7 @@ export function useNotices({ looking, asking: askOpen, desktop, review, open, go
   const told = useRef(new Map()); // desktop notifications, by notice
   const alerted = useRef(new Set()); // buzzed or chimed for, once each
   const now = useRef();
-  now.current = { desktop, review, open, go, output, terminal, board };
+  now.current = { desktop, review, open, go, output, terminal, board, plugin };
 
   useEffect(() => {
     const ids = new Set(notices.map((n) => n.id));
@@ -421,7 +421,11 @@ export function useNotices({ looking, asking: askOpen, desktop, review, open, go
       // nor does one run in a terminal.
       // The board's opens its ticket, or the board, which says what it needs.
       const goThere = () => {
-        if (n.board && own) now.current.board?.(n.ticket);
+        if (n.plugin && own && now.current.plugin) now.current.plugin(n.plugin);
+        else if (n.plugin) {
+          sessionStorage.setItem(PLUGIN_KEY, n.plugin);
+          location.href = n.folder ? `/${n.folder}/` : "/";
+        } else if (n.board && own) now.current.board?.(n.ticket);
         else if (n.board) {
           sessionStorage.setItem(BOARD_KEY, n.ticket || "1");
           location.href = `/${n.folder}/`;
@@ -461,7 +465,9 @@ export function useNotices({ looking, asking: askOpen, desktop, review, open, go
       if (toasted.current.has(n.id)) continue;
       toasted.current.set(n.id, n.kind);
       if (onScreen) continue;
-      const actions = n.board
+      const actions = n.plugin
+        ? [{ label: "Open", opens: true, run: goThere }]
+        : n.board
         ? [{ label: n.ticket ? "Open ticket" : "Open board", primary: asking, opens: true, run: goThere }]
         : !n.session
         ? own

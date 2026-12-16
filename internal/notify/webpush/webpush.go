@@ -139,6 +139,8 @@ func messageOf(n notify.Notice) message {
 		path += "?output=" + url.QueryEscape(n.Action)
 	} else if n.Terminal != "" {
 		path += "?terminal=" + url.QueryEscape(n.Terminal)
+	} else if n.Plugin != "" {
+		path += "?plugin=" + url.QueryEscape(n.Plugin)
 	}
 	body := clip(n.Where, titleChars)
 	if line := excerpt(n.Body, n.Format); line != "" && body != "" {

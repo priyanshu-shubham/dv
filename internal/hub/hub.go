@@ -20,6 +20,7 @@ import (
 	"dv/internal/gateway"
 	"dv/internal/gitx"
 	"dv/internal/notify"
+	"dv/internal/plugin"
 	"dv/internal/server"
 	"dv/internal/store"
 )
@@ -123,7 +124,11 @@ func (h *Hub) Handler() http.Handler {
 	mux.HandleFunc("GET /api/hub/folders/{slug}/finish", server.Guarded(h.handleFinish))
 	mux.HandleFunc("POST /api/hub/folders/{slug}/merge", server.Guarded(h.handleMerge))
 	mux.HandleFunc("POST /api/hub/folders/{slug}/discard", server.Guarded(h.handleCloseTask))
+	mux.HandleFunc("POST /api/hub/folders/{slug}/review", server.Guarded(h.handleReviewSpace))
 	mux.HandleFunc("POST /api/hub/tasks", server.Guarded(h.handleNewTask))
+	// The hub's page is folder "" to the notices, as a lone dv's is.
+	own := h.notices.Folder("", "dv")
+	plugin.Mount(mux, server.Guarded, func(m plugin.Manifest, title, body string) { own.Raise(server.PluginNotice(m, title, body)) })
 	mux.HandleFunc("GET /api/hub/activity", server.Guarded(h.handleActivity))
 	mux.HandleFunc("GET /api/hub/dirs", server.Guarded(h.handleDirs))
 	mux.HandleFunc("POST /api/hub/dirs", server.Guarded(h.handleMakeDir))

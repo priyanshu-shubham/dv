@@ -145,6 +145,11 @@ const scopeQuery = (scope) => {
 
 export const api = {
   meta: () => req("/api/meta"),
+  // call is a request to the dv at at: "" for the hub's own routes, "/<slug>"
+  // for one of its folders'.
+  call: (at, path, opts) => req(path, opts, at),
+  // plugins: { dir, plugins, permissions }, every plugin installed.
+  plugins: () => req("/api/plugins"),
 
   diffList: (scope) => req(`/api/diff?${scopeQuery(scope)}`),
   // diffCommits is the commits a comparison covers: { base, commits (newest

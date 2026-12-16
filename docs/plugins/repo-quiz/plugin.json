@@ -1,0 +1,27 @@
+{
+  "name": "Repo quiz",
+  "description": "Questions on this repository, and what your answers show",
+  "version": "0.1.0",
+  "icon": "icon.svg",
+  "places": ["folder"],
+  "permissions": ["sessions"],
+  "settings": [
+    { "key": "count", "label": "Questions", "type": "number", "default": 8 },
+    { "key": "focus", "label": "Focus on", "type": "text", "note": "A part of the code or a theme, as the store or error handling; empty for the whole repository" },
+    { "key": "level", "label": "Level", "type": "select", "options": ["new to it", "working in it", "owns it"], "default": "working in it" }
+  ],
+  "actions": [
+    {
+      "id": "make",
+      "name": "Make a quiz",
+      "temporary": true,
+      "close": true,
+      "prompt": "Read through this repository, the folder you are in, focusing on: {{settings.focus}} (the whole of it if that is empty). Write {{settings.count}} questions for someone who is {{settings.level}}, that check they understand how it works and why, not trivia. Make about two thirds of them multiple choice and the rest answered in a paragraph.\n\nSave the quiz with `dv api PUT /api/plugins/repo-quiz/data/quiz/current -`, its value:\n{\"title\": a few words, \"about\": one line on what it covers, \"status\": \"ready\", \"questions\": [{\"id\": \"q1\", \"type\": \"choice\" or \"text\", \"prompt\": Markdown, \"options\": [four answers, for a choice], \"multi\": true when more than one option is right, \"code\": an optional short excerpt the question is about, \"file\": its path:line}]}.\n\nKeep the answers out of the quiz. Save them with `dv api PUT /api/plugins/repo-quiz/data/key/current -` as {\"q1\": {\"answer\": [the right options' indexes, from 0] or a model answer in Markdown, \"why\": Markdown, citing path:line}}. Then clear the last result: `dv api DELETE /api/plugins/repo-quiz/data/result`."
+    },
+    {
+      "id": "grade",
+      "name": "Grade answers",
+      "prompt": "Grade my answers to the repo quiz. Read the quiz with `dv api GET /api/plugins/repo-quiz/data/quiz/current` and its key with `dv api GET /api/plugins/repo-quiz/data/key/current`. My answers are below: an option's index list for a choice, my words for a written one. Check the code again wherever a written answer needs it.\n\nSave the result with `dv api PUT /api/plugins/repo-quiz/data/result/current -`, its value:\n{\"score\": 0 to 100, \"summary\": Markdown, a short paragraph on what my answers show I understand and what I don't, \"areas\": [{\"label\": a part of the repository or a skill, \"value\": 0 to 100}], \"questions\": [{\"id\", \"verdict\": \"right\", \"partly\" or \"wrong\", \"answer\": the right options' indexes for a choice, \"note\": Markdown, what was right or missing, citing path:line}], \"next\": Markdown, a short list of what to read next, with paths}.\n\nWhere a picture would explain something better, such as how the parts connect, make it as an SVG or PNG in the plugin's files folder and show it in the summary as ![what it shows](its name). Then stay in this session: I may ask about the analysis, and your answer to each is your reply, in Markdown.\n\n{{input}}"
+    }
+  ]
+}

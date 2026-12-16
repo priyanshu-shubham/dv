@@ -1,0 +1,29 @@
+{
+  "name": "Triage",
+  "description": "Mail, chats, tickets and PRs, a reply drafted for each",
+  "version": "0.1.0",
+  "icon": "icon.svg",
+  "places": ["hub", "folder"],
+  "permissions": ["sessions", "tickets", "review"],
+  "settings": [
+    { "key": "sources", "label": "Where to look", "type": "textarea", "default": "Unread Gmail from the last 2 days; Slack mentions and DMs; Jira tickets assigned to me; GitHub PRs waiting on my review", "note": "Told to the fetch agent as is. It reads them through its MCP connectors and gh." },
+    { "key": "folders", "label": "Folders by project", "type": "textarea", "note": "One per line, as: project or repo name = folder path. Where delegated work and reviews go." },
+    { "key": "tone", "label": "Reply tone", "type": "select", "options": ["brief", "warm", "formal"], "default": "brief" },
+    { "key": "model", "label": "Delegate to model", "type": "text", "note": "A model id from dv's list for delegated sessions; empty for the default" }
+  ],
+  "actions": [
+    {
+      "id": "fetch",
+      "name": "Fetch",
+      "every": 30,
+      "temporary": true,
+      "close": true,
+      "prompt": "Triage what is waiting on me. Look at: {{settings.sources}}.\n\nFor each thing that needs me, write one item to the plugin's \"inbox\" collection, all in one `dv api POST /api/plugins/triage/data/inbox -` with \"merge\": true, keyed \"<source>:<its id there>\" (as gmail:18c2a, slack:C01-1712.33, jira:ABC-12, github:owner/repo#123). Each value:\n{\"source\": \"gmail|slack|jira|github|...\", \"title\": one line, \"from\": who, \"url\": a link to it, \"received\": ISO time, \"summary\": two or three sentences of what is asked and any context, \"needs\": \"reply|investigate|review|fyi\", \"draft\": a reply in a {{settings.tone}} tone that I could send as is (empty for review and fyi), \"folder\": the folder it concerns, from these if one fits: {{settings.folders}}, \"pr\": the PR number for a review, \"status\": \"open\" only for an item new to the inbox}.\n\nLeave out the status of an item already in the inbox (`dv api GET /api/plugins/triage/data/inbox` lists them), so what I did with it stays. Mark an item done (\"status\": \"done\") when the source shows it was answered or closed. Don't send anything, and don't mark anything read at its source. If something new needs me, end by telling me once: `dv api POST /api/plugins/triage/notify '{\"title\": \"<n> new to triage\", \"body\": \"<the most urgent, in a line>\"}'`."
+    },
+    {
+      "id": "send",
+      "name": "Send reply",
+      "prompt": "Send my reply to this item, exactly as the draft has it, through the item's source (the reply in its thread, the comment on its ticket or PR). Then mark it sent: `dv api PATCH /api/plugins/triage/data/inbox/<key, / as %2F> '{\"status\": \"sent\"}'`. If it can't be sent, set \"error\" on the item to why instead.\n\n{{input}}"
+    }
+  ]
+}

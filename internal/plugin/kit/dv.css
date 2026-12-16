@@ -1,0 +1,959 @@
+/* dv.css: dv's look for a plugin page. The tokens are dv's own, sent by the
+   page hosting the plugin each time the theme, font or corners change, so a
+   plugin follows Settings → Appearance as dv does. The values here are only
+   what shows before they arrive. Components are dv-* classes, each the same
+   recipe as the part of dv it is named for. */
+
+:root {
+  --bg: #0a0a0a;
+  --bg-panel: #141414;
+  --bg-bar: #1e1e1e;
+  --bg-shell: #1e1e1e;
+  --bg-raised: #1e1e1e;
+  --bg-hover: rgba(255, 255, 255, 0.05);
+  --bg-active: rgba(255, 255, 255, 0.09);
+  --bg-input: rgba(255, 255, 255, 0.06);
+  --backdrop: rgba(0, 0, 0, 0.6);
+  --border: #2c2c2c;
+  --border-soft: #222222;
+  --border-strong: #3e3e3e;
+  --fg: #d6d6d6;
+  --fg-2: #a0a0a0;
+  --fg-3: #868686;
+  --fg-4: #505050;
+  --accent: #5b9dff;
+  --accent-fill: #1f6feb;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(91, 157, 255, 0.13);
+  --add: #3fb950;
+  --del: #f85149;
+  --mod: #d29922;
+  --merged: #a371f7;
+  --field-ring: 0 0 0 1px var(--border-strong);
+  --font-ui: ui-sans-serif, -apple-system, "Segoe UI", Roboto, Inter, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --fs-tag: 10.5px;
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-md: 13px;
+  --fs-lg: 14px;
+  --fs-xl: 16px;
+  --r-sm: 3px;
+  --r-md: 4px;
+  --r-lg: 6px;
+  --r-xl: 8px;
+  --r-pill: 999px;
+  --ctl-h: 24px;
+  --ctl-h-sm: 22px;
+  --row-h: 24px;
+  --bar-h: 36px;
+  --space: 1;
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+*,
+::before,
+::after {
+  font-variant-ligatures: none;
+}
+
+:root[data-motion="off"] * {
+  transition-duration: 0s !important;
+  animation-duration: 0s !important;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font: var(--fs-md) / 1.5 var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+}
+
+code,
+pre,
+kbd,
+.dv-mono {
+  font-family: var(--font-mono);
+}
+
+code {
+  font-size: 0.92em;
+  padding: 1px 4px;
+  border-radius: var(--r-sm);
+  background: var(--bg-active);
+}
+
+pre {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  background: var(--bg-panel);
+  font-size: var(--fs-sm);
+  overflow: auto;
+}
+
+pre code {
+  padding: 0;
+  background: none;
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  color: var(--fg);
+  font-weight: 600;
+}
+
+h1 {
+  font-size: var(--fs-xl);
+}
+
+h2 {
+  font-size: var(--fs-lg);
+}
+
+h3 {
+  font-size: var(--fs-md);
+}
+
+p {
+  margin: 0;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+/* Fields are filled, not outlined; focus draws the one ring. */
+input,
+select,
+textarea {
+  height: var(--ctl-h);
+  padding: 0 8px;
+  font: var(--fs-sm) / 1.4 var(--font-ui);
+  color: var(--fg);
+  background: var(--bg-input);
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  height: auto;
+  accent-color: var(--accent-fill);
+}
+
+textarea {
+  height: auto;
+  padding: 6px 8px;
+  resize: vertical;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--fg-3);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+input:focus,
+textarea:focus,
+select:focus {
+  outline: none;
+  box-shadow: var(--field-ring);
+}
+
+kbd {
+  display: inline-block;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--r-sm);
+  background: var(--bg-active);
+  color: var(--fg-2);
+  font: var(--fs-xs) / 18px var(--font-mono);
+  white-space: nowrap;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--bg-active);
+  background-clip: content-box;
+  border: 2px solid transparent;
+  border-radius: var(--r-pill);
+}
+
+/* ---------- text ---------- */
+
+.dv-muted {
+  color: var(--fg-2);
+}
+
+.dv-dim {
+  color: var(--fg-3);
+}
+
+.dv-small {
+  font-size: var(--fs-sm);
+}
+
+/* dv's heading: small, all caps, spaced. Menus, Settings and lists use it. */
+.dv-label {
+  padding: 10px 8px 4px;
+  color: var(--fg-3);
+  font: 600 var(--fs-tag) / 1 var(--font-ui);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.dv-prose {
+  max-width: 72ch;
+  line-height: 1.62;
+}
+
+.dv-prose > * + * {
+  margin-top: 0.75em;
+}
+
+.dv-empty {
+  padding: 24px 14px;
+  color: var(--fg-3);
+  text-align: center;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+
+.dv-error {
+  color: var(--del);
+}
+
+/* ---------- controls ---------- */
+
+/* Every control: 24px, a ghost that fills on hover. Only .primary is solid. */
+.dv-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex: none;
+  height: var(--ctl-h);
+  min-width: var(--ctl-h);
+  padding: 0 6px;
+  font: 500 var(--fs-sm) / 1 var(--font-ui);
+  color: var(--fg-2);
+  background: none;
+  border: 0;
+  border-radius: var(--r-md);
+  white-space: nowrap;
+}
+
+.dv-btn:hover:not(:disabled) {
+  color: var(--fg);
+  background: var(--bg-hover);
+}
+
+.dv-btn.on {
+  color: var(--accent);
+  background: var(--bg-active);
+}
+
+.dv-btn:disabled {
+  color: var(--fg-4);
+}
+
+.dv-btn.sm {
+  height: var(--ctl-h-sm);
+  min-width: var(--ctl-h-sm);
+  font-size: var(--fs-xs);
+}
+
+/* A choice offered rather than an action: filled at rest. */
+.dv-btn.chip {
+  background: var(--bg-active);
+}
+
+.dv-btn.danger:hover:not(:disabled) {
+  color: var(--del);
+}
+
+.dv-btn.primary {
+  padding: 0 12px;
+  background: var(--accent-fill);
+  color: var(--accent-fg);
+  font-weight: 600;
+}
+
+.dv-btn.primary:hover:not(:disabled) {
+  background: var(--accent-fill);
+  color: var(--accent-fg);
+  filter: brightness(1.1);
+}
+
+.dv-btn.primary:disabled {
+  background: var(--bg-active);
+  color: var(--fg-3);
+}
+
+.dv-btn svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.dv-link {
+  padding: 0;
+  color: var(--accent);
+  font-size: var(--fs-sm);
+}
+
+.dv-link:hover {
+  text-decoration: underline;
+}
+
+/* A segmented switch: the one picked is filled. */
+.dv-seg {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+}
+
+.dv-seg > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: var(--ctl-h);
+  min-width: 28px;
+  padding: 0 8px;
+  color: var(--fg-2);
+  font: 500 var(--fs-sm) / 1 var(--font-ui);
+  border-radius: var(--r-md);
+}
+
+.dv-seg > button:hover {
+  color: var(--fg);
+  background: var(--bg-hover);
+}
+
+.dv-seg > button.on {
+  color: var(--fg);
+  background: var(--bg-active);
+}
+
+/* A count beside a name. */
+.dv-count {
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: var(--r-pill);
+  background: var(--bg-active);
+  color: var(--fg-2);
+  font: 600 var(--fs-tag) / 16px var(--font-ui);
+  text-align: center;
+}
+
+/* A status mark, as the file tree's letters: a coloured glyph, not a block. */
+.dv-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 14px;
+  height: 18px;
+  color: var(--fg-2);
+  font: 700 var(--fs-xs) / 1 var(--font-mono);
+}
+
+/* A tag on an item: tinted text on a faint fill. Colour only for what needs
+   attention; most tags are the neutral one. */
+.dv-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  background: var(--bg-active);
+  color: var(--fg-2);
+  font: 500 var(--fs-xs) / 1 var(--font-ui);
+  white-space: nowrap;
+}
+
+:is(.dv-badge, .dv-tag).add {
+  color: var(--add);
+}
+
+:is(.dv-badge, .dv-tag).del {
+  color: var(--del);
+}
+
+:is(.dv-badge, .dv-tag).mod {
+  color: var(--mod);
+}
+
+:is(.dv-badge, .dv-tag).accent {
+  color: var(--accent);
+}
+
+:is(.dv-badge, .dv-tag).merged {
+  color: var(--merged);
+}
+
+.dv-tag:is(.add, .del, .mod, .accent, .merged) {
+  background: color-mix(in srgb, currentColor 13%, transparent);
+}
+
+/* A field with its name over it, as Settings has them. */
+.dv-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--fs-sm);
+  color: var(--fg-2);
+}
+
+.dv-field > :is(input, select, textarea) {
+  width: 100%;
+}
+
+.dv-field .dv-note {
+  color: var(--fg-3);
+  font-size: var(--fs-xs);
+}
+
+.dv-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: dv-spin 0.8s linear infinite;
+}
+
+@keyframes dv-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---------- layout ---------- */
+
+/* A bar along the top, as dv's: its height, a shade up from the page. */
+.dv-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--bar-h);
+  padding: 0 10px;
+  background: var(--bg-bar);
+  white-space: nowrap;
+}
+
+.dv-spacer {
+  flex: 1;
+}
+
+/* A sidebar of items and what the picked one shows, as the Agent view. */
+.dv-split {
+  display: grid;
+  grid-template-columns: minmax(220px, var(--dv-side-w, 300px)) minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+}
+
+.dv-sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 0;
+  background: var(--bg-panel);
+}
+
+.dv-main {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.dv-page {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 16px 12px 48px;
+}
+
+.dv-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dv-row-flex {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* ---------- cards and lists ---------- */
+
+/* A card, as a file in the diff: a rounded ring around a head and a body. */
+.dv-card {
+  margin: 0 0 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-lg);
+  background: var(--bg);
+  overflow: clip;
+}
+
+.dv-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px 0 10px;
+  background: var(--bg-panel);
+  white-space: nowrap;
+}
+
+.dv-card-head > .dv-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+
+.dv-card-body {
+  padding: 10px 12px;
+}
+
+/* An item in a sidebar list, as a session there: a filled card, tinted with
+   the accent when it is the one open. */
+.dv-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 8px 8px;
+  padding: 8px 8px 8px 10px;
+  border-radius: var(--r-lg);
+  background: var(--bg-hover);
+  cursor: pointer;
+  text-align: left;
+  width: calc(100% - 16px);
+}
+
+.dv-item:hover {
+  background: var(--bg-active);
+}
+
+.dv-item.on {
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-active));
+}
+
+:root[data-theme="light"] .dv-item.on {
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-active));
+}
+
+.dv-item .dv-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.dv-item .dv-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--fg-3);
+  font-size: var(--fs-xs);
+}
+
+.dv-item.on :is(.dv-sub, .dv-dim) {
+  color: var(--fg-2);
+}
+
+/* A row in a menu or palette: one line, a fill on hover and when picked. */
+.dv-list {
+  padding: 6px;
+}
+
+.dv-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: var(--row-h);
+  padding: 2px calc(10px * var(--space));
+  border-radius: var(--r-md);
+  text-align: left;
+}
+
+.dv-row:hover {
+  background: var(--bg-hover);
+}
+
+.dv-row.on {
+  background: var(--bg-active);
+}
+
+.dv-row .dv-why {
+  margin-left: auto;
+  color: var(--fg-3);
+  font-size: var(--fs-xs);
+}
+
+/* A dialog over the page. */
+.dv-backdrop {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--backdrop);
+  z-index: 100;
+}
+
+.dv-modal {
+  width: min(640px, 100%);
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-shell);
+  border-radius: var(--r-xl);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+}
+
+.dv-modal-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--bar-h);
+  padding: 0 8px 0 12px;
+  font-weight: 600;
+}
+
+.dv-modal-body {
+  padding: 4px 12px 12px;
+  overflow: auto;
+}
+
+.dv-modal-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 8px 12px;
+}
+
+/* ---------- choices and progress ---------- */
+
+/* An answer to pick, as a filled row that takes the accent's tint when picked.
+   Put a radio or checkbox inside; the row is its label. */
+.dv-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--r-lg);
+  background: var(--bg-hover);
+  cursor: pointer;
+  line-height: 1.45;
+}
+
+.dv-choice:hover {
+  background: var(--bg-active);
+}
+
+.dv-choice:has(input:checked),
+.dv-choice.on {
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-active));
+}
+
+.dv-choice input {
+  margin: 2px 0 0;
+  flex: none;
+}
+
+.dv-choice.add {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--add) 55%, transparent);
+}
+
+.dv-choice.del {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--del) 55%, transparent);
+}
+
+.dv-progress {
+  height: 4px;
+  border-radius: var(--r-pill);
+  background: var(--bg-active);
+  overflow: hidden;
+}
+
+.dv-progress > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.25s ease;
+}
+
+/* A figure to read at a glance, its name under it. */
+.dv-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dv-stat > b {
+  color: var(--fg);
+  font: 600 22px / 1.1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.dv-stat > span {
+  color: var(--fg-3);
+  font-size: var(--fs-xs);
+}
+
+/* ---------- charts, as chart.js draws them ---------- */
+
+.dv-chart {
+  min-width: 0;
+}
+
+.dv-chart-title {
+  padding: 0 0 8px;
+}
+
+.dv-chart svg {
+  display: block;
+  overflow: visible;
+}
+
+/* One grid for every row, so the bars start and end together. */
+.dv-bars {
+  display: grid;
+  grid-template-columns: minmax(60px, max-content) minmax(40px, 1fr) auto;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: var(--fs-sm);
+}
+
+.dv-bar-row {
+  display: contents;
+}
+
+.dv-bar-label {
+  color: var(--fg-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 220px;
+}
+
+.dv-bar-track {
+  height: 8px;
+  border-radius: var(--r-pill);
+  background: var(--bg-active);
+  overflow: hidden;
+}
+
+.dv-bar-track > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+}
+
+.dv-bar-value {
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.dv-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 8px;
+  color: var(--fg-2);
+  font-size: var(--fs-xs);
+}
+
+.dv-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dv-legend i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex: none;
+}
+
+.dv-legend.column {
+  flex-direction: column;
+  margin: 0;
+}
+
+.dv-legend b {
+  margin-left: auto;
+  padding-left: 12px;
+  color: var(--fg);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.dv-legend em {
+  min-width: 36px;
+  color: var(--fg-3);
+  font-style: normal;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.dv-donut {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+
+.dv-meter {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+/* ---------- Markdown, as dv.markdown() renders it ---------- */
+
+.dv-markdown {
+  line-height: 1.62;
+  overflow-wrap: anywhere;
+}
+
+.dv-markdown > :first-child {
+  margin-top: 0;
+}
+
+.dv-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.dv-markdown :is(h1, h2, h3, h4) {
+  margin: 1.2em 0 0.4em;
+  line-height: 1.3;
+}
+
+.dv-markdown h1 {
+  font-size: var(--fs-xl);
+}
+
+.dv-markdown h2 {
+  font-size: var(--fs-lg);
+}
+
+.dv-markdown :is(h3, h4) {
+  font-size: var(--fs-md);
+}
+
+.dv-markdown p {
+  margin: 0 0 0.6em;
+}
+
+.dv-markdown img {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--r-md);
+}
+
+.dv-markdown :is(ul, ol) {
+  margin: 0.4em 0 0.6em;
+  padding-left: 20px;
+}
+
+.dv-markdown li + li {
+  margin-top: 0.2em;
+}
+
+.dv-markdown code {
+  font-size: var(--fs-xs);
+}
+
+.dv-markdown pre {
+  margin: 0.6em 0;
+  padding: 10px 14px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-lg);
+}
+
+.dv-markdown blockquote {
+  margin: 0.5em 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--border-strong);
+  color: var(--fg-2);
+}
+
+.dv-markdown hr {
+  margin: 12px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.dv-markdown table {
+  border-collapse: collapse;
+  margin: 0.6em 0;
+  font-size: var(--fs-sm);
+}
+
+.dv-markdown :is(th, td) {
+  padding: 4px 10px;
+  border: 1px solid var(--border-soft);
+  text-align: left;
+}
+
+.dv-markdown th {
+  background: var(--bg-panel);
+  font-weight: 600;
+}

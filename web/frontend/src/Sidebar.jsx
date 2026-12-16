@@ -8,6 +8,7 @@ import { SidePanes, usageItem, usePadItem } from "./Panes.jsx";
 import { SessionList } from "./Agent.jsx";
 import { TerminalList } from "./Terminal.jsx";
 import { BoardSideList } from "./Board.jsx";
+import { PluginList } from "./Plugins.jsx";
 import { PathFilterPanel } from "./PathFilter.jsx";
 import { BranchRow, ModeSwitch } from "./Header.jsx";
 import { FileIcon } from "./fileicons.jsx";
@@ -28,7 +29,7 @@ const clampWidth = (w) => Math.round(Math.max(MIN_WIDTH, Math.min(w, window.inne
 export default function Sidebar({
   meta, pr, right, mode, files, onOpenIgnored, threads, activePath, viewed, onSelect,
   generatedCount, hideGenerated, onHideGenerated, pathFilter, onPathFilter, filteredOut, hiddenGenerated,
-  filtersPaused, onPauseFilters, onReset, oneFile, onOneFile, agent, terminal, board, onWidth, modes, onMode, attached, uncommitted, onFinishWorktree, onLog,
+  filtersPaused, onPauseFilters, onReset, oneFile, onOneFile, agent, terminal, board, plugins, onWidth, modes, onMode, attached, uncommitted, onFinishWorktree, onLog,
   guide, panes, onPanes, comments, commentsPath, usage, padFocus,
 }) {
   const code = mode === "code";
@@ -222,6 +223,8 @@ export default function Sidebar({
         <TerminalList {...terminal} />
       ) : mode === "board" ? (
         <BoardSideList {...board} />
+      ) : mode === "plugins" ? (
+        <PluginList {...plugins} />
       ) : (
         <>
           {/* A board ticket's walkthrough, beside the files it goes through. */}

@@ -38,11 +38,55 @@ var AgentRoutes = []AgentRoute{
 	{"POST", "/api/actions/{id}/stop", "Stops a command action, and what it started."},
 	{"POST", "/api/agent/sessions/{id}/messages", `Sends a session a message: {"text"}. One working on a turn takes it once that turn is done.`},
 	{"POST", "/api/agent/sessions/{id}/title", `Renames a session: {"title"}.`},
+	{"GET", "/api/agent/sessions/{id}/reply", "What a session said last, {busy, reply}; ?wait=N waits up to N seconds (at most 280) for its turn to end. With POST /api/actions/run, how to hand work to a session on any model listed above and read back its answer."},
 	{"POST", "/api/agent/sessions/{id}/interrupt", "Stops the turn a session is on."},
 	{"GET", "/api/threads", "The review's comment threads on the diff: {threads: [{id, file, side, startLine, endLine, resolved, comments: [{author, body}]}]}."},
 	{"POST", "/api/threads", `Comments on code for the user to read in the diff: {"file", "startLine", "endLine", "side", "body"}. side is "new" for the file as it is, "old" for before the change, or "file" with startLine 0 for the whole file.`},
 	{"POST", "/api/threads/{id}/replies", `Replies in a thread: {"body"}.`},
 	{"PATCH", "/api/threads/{id}", `Resolves a thread, or opens it again: {"resolved": true}.`},
+	{"GET", "/api/plugins", "The plugins installed, {dir, plugins: [{id, name, actions, settings, ...}]}: pages dv shows, each with a store of JSON documents."},
+	{"GET", "/api/plugins/guide", "How to write a plugin and use its store, in Markdown."},
+	{"GET", "/api/plugins/{id}/data/{collection}", `A plugin's documents, {items: [{key, value, updated}]}; ?where={"status":"open"}&order=field&desc=1&limit=50 narrows them.`},
+	{"POST", "/api/plugins/{id}/data/{collection}", `Writes many at once: {"items": [{"key", "value"}], "merge": true keeps fields not given, "replace": true deletes the rest}.`},
+	{"DELETE", "/api/plugins/{id}/data/{collection}", "Empties a collection."},
+	{"GET", "/api/plugins/{id}/data/{collection}/{key}", "One document. A key with / in it is written %2F."},
+	{"PUT", "/api/plugins/{id}/data/{collection}/{key}", "Sets one document; the body is its value."},
+	{"PATCH", "/api/plugins/{id}/data/{collection}/{key}", "Merges the body into one document, as a JSON merge patch: null removes a field."},
+	{"DELETE", "/api/plugins/{id}/data/{collection}/{key}", "Deletes one document."},
+	{"POST", "/api/plugins/{id}/notify", `Tells the user something for a plugin, as a notice that reaches their phone or chat as dv's do, and opens the plugin's page: {"title", "body"}, the body Markdown.`},
+}
+
+// handleAgentReply is a session's last reply, { busy, reply }, waiting with
+// ?wait=N up to N seconds for its turn to end. A session just sent its first
+// message may not be at work yet, so one with nothing said yet is waited on.
+func (s *Server) handleAgentReply(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !sessionID.MatchString(id) {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("%q is not a session id", id))
+		return
+	}
+	wait, _ := strconv.Atoi(r.URL.Query().Get("wait"))
+	start := time.Now()
+	deadline := start.Add(time.Duration(min(max(wait, 0), 280)) * time.Second)
+	for {
+		busy := false
+		for _, x := range s.agent.Activity() {
+			if x.ID == id {
+				busy = x.Busy
+			}
+		}
+		reply := s.agent.Reply(id)
+		settling := reply == "" && time.Since(start) < 20*time.Second
+		if !(busy || settling) || !time.Now().Before(deadline) {
+			writeJSON(w, http.StatusOK, map[string]any{"busy": busy, "reply": redacted(reply)})
+			return
+		}
+		select {
+		case <-time.After(time.Second):
+		case <-r.Context().Done():
+			return
+		}
+	}
 }
 
 // AgentGate turns away a call from `dv api` to a route not in AgentRoutes.

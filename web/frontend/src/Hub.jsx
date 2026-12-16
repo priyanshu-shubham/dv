@@ -4,7 +4,7 @@ import { api } from "./api.js";
 import { Modal, settingsDot, SettingsOverlay, useLogTrouble, useUpdate } from "./Overlays.jsx";
 import { followPrefs, usePref } from "./prefs.js";
 import { FolderBadge, Notices, useAppBadge, useHubActivity, useNotices, useUnseen, waitingIn } from "./Notices.jsx";
-import { copyText, cx, isMac, isTyping, LRM, openFolderSession, PHONE, PHONE_APP, relTime, useDismiss, useFixedMenu, useMedia, usePersisted } from "./util.js";
+import { copyText, cx, isMac, isTyping, LRM, openFolderSession, PHONE, PHONE_APP, PLUGIN_KEY, relTime, useDismiss, useFixedMenu, useMedia, usePersisted } from "./util.js";
 import { enableBack } from "./phone/back.js";
 import { usePush } from "./phone/push.js";
 import { IconBolt, IconBranch, IconCheck, IconChevron, IconDots, IconPlus, IconSearch, IconSettings, IconTemporary, IconX } from "./icons.jsx";
@@ -14,6 +14,7 @@ import { tabName, useAppearance, useLook, useTabIcon } from "./appearance.js";
 import { PRChip } from "./Header.jsx";
 import { startTask } from "./tasks.js";
 import { HubMark, MachineMeter } from "./Machine.jsx";
+import { PluginIcon, pluginsFor, PluginsView, usePlugins } from "./Plugins.jsx";
 
 const POLL_MS = 2000;
 const BUSY_POLL_MS = 700;
@@ -58,6 +59,16 @@ export default function Hub() {
 
   // "settings", "actions", "folder" or "clone", or { worktree } or { hooks }, a folder.
   const [dialog, setDialog] = useState(null);
+  // The folders, or one of the plugins turned on for the hub, by id.
+  const plugins = usePlugins();
+  const hubPlugins = useMemo(() => pluginsFor(plugins.on, "hub"), [plugins.on]);
+  const [hubView, setHubView] = usePersisted("hubView", "folders");
+  const pluginShown = hubPlugins.some((p) => p.id === hubView) ? hubView : null;
+  useEffect(() => {
+    const asked = sessionStorage.getItem(PLUGIN_KEY);
+    sessionStorage.removeItem(PLUGIN_KEY);
+    if (asked) setHubView(asked);
+  }, []);
   const filterRef = useRef(null);
   const newTask = () => startTask().catch((e) => setError(e.message));
   useEffect(() => {
@@ -114,7 +125,7 @@ export default function Hub() {
   useAppBadge(waitingIn(elsewhere));
   const unseen = useUnseen(null, null, elsewhere, "");
   const unseenIn = useMemo(() => new Set((elsewhere || []).filter((f) => f.sessions?.some((s) => unseen.has(s.id))).map((f) => f.slug)), [elsewhere, unseen]);
-  const dot = tabDot(useNotices({ desktop: notices, go: openFolderSession, sound: !phoneApp && settings.noticeSound !== false }));
+  const dot = tabDot(useNotices({ desktop: notices, go: openFolderSession, plugin: setHubView, sound: !phoneApp && settings.noticeSound !== false }));
   const update = useUpdate(settings.updateCheck === false);
   const { dot: settingsMark, note: settingsNote = "" } = settingsDot(update, useLogTrouble());
   useTabIcon(theme, settings, dot);
@@ -277,6 +288,19 @@ export default function Hub() {
           <span className="logo">
             <HubMark settings={settings} />
           </span>
+          {hubPlugins.length > 0 && (
+            <span className="seg hub-views" role="tablist">
+              <button role="tab" className={cx(!pluginShown && "on")} aria-selected={!pluginShown} onClick={() => setHubView("folders")}>
+                Folders
+              </button>
+              {hubPlugins.map((p) => (
+                <button key={p.id} role="tab" className={cx(pluginShown === p.id && "on")} aria-selected={pluginShown === p.id} onClick={() => setHubView(p.id)} title={p.description || p.name}>
+                  <PluginIcon plugin={p} size={13} />
+                  {p.name}
+                </button>
+              ))}
+            </span>
+          )}
         </div>
         <div className="topbar-right">
           {!phoneApp && <MachineMeter />}
@@ -294,7 +318,8 @@ export default function Hub() {
           </button>
         </div>
       </header>
-      <main className="hub-main">
+      {hubPlugins.length > 0 && <PluginsView plugins={hubPlugins} states={plugins.states} setState={plugins.setState} picked={pluginShown} active={!!pluginShown} />}
+      <main className="hub-main" hidden={!!pluginShown}>
         <div className="hub-col">
           {from && (
             <div className="filter-note hub-note">

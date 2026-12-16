@@ -113,6 +113,7 @@ func (s *Server) runCommand(a actionRun, argv ...string) error {
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = s.repo.Root
 	cmd.Env = append(os.Environ(), "DV_REPO="+s.repo.MainRoot(), "DV_WORKTREE="+s.repo.Root, "DV_BRANCH="+s.repo.Head().Branch)
+	cmd.Env = append(cmd.Env, pluginEnv(a.ID)...)
 	cmd.Stdout, cmd.Stderr = run.out, run.out
 	ownGroup(cmd)
 	// What it started can hold its output open after it ends.

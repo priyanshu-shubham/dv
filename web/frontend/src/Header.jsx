@@ -6,7 +6,7 @@ import { cx, modKey, useCopy, useDismiss } from "./util.js";
 import { HubMark } from "./Machine.jsx";
 import {
   IconAsk, IconBack, IconBell, IconBoard, IconBolt, IconBranch, IconCheck, IconChevronDown, IconCommit, IconCopy, IconDiff, IconDownload, IconFile, IconPin,
-  IconPlus, IconSearch, IconSettings, IconShell, IconSpark, IconUndo,
+  IconPlugin, IconPlus, IconSearch, IconSettings, IconShell, IconSpark, IconUndo,
 } from "./icons.jsx";
 
 const PR_MS = 60000;
@@ -425,6 +425,17 @@ export function ModeSwitch({ mode, modes, onMode, attached, uncommitted, unseen 
         >
           <IconShell size={14} />
           <span className="mode-name">Terminal</span>
+        </button>
+      )}
+      {modes.includes("plugins") && (
+        <button
+          className={cx(mode === "plugins" && "on")}
+          aria-pressed={mode === "plugins"}
+          onClick={() => onMode("plugins")}
+          title="Plugins: pages of your own, from Settings → Plugins (Shift+←/→ steps through the modes)"
+        >
+          <IconPlugin size={14} />
+          <span className="mode-name">Plugins</span>
         </button>
       )}
     </div>

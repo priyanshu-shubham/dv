@@ -30,6 +30,10 @@ export const OUTPUT_KEY = "dv:output";
 export const TERMINAL_KEY = "dv:terminal";
 // BOARD_KEY likewise says it is to show the board.
 export const BOARD_KEY = "dv:board";
+// REVIEW_KEY likewise holds a pull request to review, as a plugin's link asks.
+export const REVIEW_KEY = "dv:review";
+// PLUGIN_KEY likewise holds the plugin whose page to show, as its notice asks.
+export const PLUGIN_KEY = "dv:plugin-open";
 
 // usePersisted keeps a small preference in localStorage so the viewer opens the
 // way you left it; `session` keeps it for the tab only. It is for what suits

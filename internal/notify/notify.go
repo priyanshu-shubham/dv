@@ -37,6 +37,7 @@ type Notice struct {
 	Terminal string    `json:"terminal,omitempty"` // a terminal's, which its folder's page shows
 	Board    bool      `json:"board,omitempty"`    // the board's, which its folder's page shows
 	Ticket   string    `json:"ticket,omitempty"`   // the board's ticket it is about, which the page opens
+	Plugin   string    `json:"plugin,omitempty"`   // a plugin's, whose page it opens
 	Title    string    `json:"title"`              // "Claude wants to run a command"
 	Where    string    `json:"where"`              // the session's title
 	Body     string    `json:"body,omitempty"`     // the command or question, or what the agent said last

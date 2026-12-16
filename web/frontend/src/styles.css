@@ -14972,3 +14972,136 @@ button.board-from:hover {
   gap: 6px;
   padding: 16px 0 14px;
 }
+
+/* ---------- plugins ---------- */
+
+/* A plugin's page is a card, as a terminal is: ringed, a little in from the edges. */
+.plugins-view {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg);
+}
+
+.plugins-view[hidden],
+.plugin-frame[hidden] {
+  display: none;
+}
+
+.plugin-frame {
+  position: absolute;
+  inset: 12px;
+  width: calc(100% - 24px);
+  height: calc(100% - 24px);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-xl);
+  background: var(--bg);
+}
+
+:root.phone .plugin-frame {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+}
+
+.plugin-icon {
+  display: inline-block;
+  flex: none;
+  background: currentColor;
+  mask: center / contain no-repeat;
+  -webkit-mask: center / contain no-repeat;
+}
+
+.hub-views {
+  margin-left: 6px;
+}
+
+.plugin-list .session-row-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg-2);
+}
+
+.plugin-list .session-row.on .session-row-head {
+  color: var(--fg);
+}
+
+.plugin-row-note {
+  color: var(--fg-3);
+  font-size: var(--fs-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plugin-list .session-row.on .plugin-row-note {
+  color: var(--fg-2);
+}
+
+.plugin-settings .settings-note .link {
+  margin-left: 6px;
+}
+
+.plugin-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-lg);
+}
+
+.plugin-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+}
+
+.plugin-card-note {
+  color: var(--fg-2);
+  font-size: var(--fs-sm);
+}
+
+.plugin-card-note.error {
+  color: var(--del);
+}
+
+.plugin-setting {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--fg-2);
+  font-size: var(--fs-sm);
+}
+
+.plugin-setting.inline {
+  flex-direction: row;
+  align-items: center;
+}
+
+.plugin-setting :is(input:not([type="checkbox"]), select, textarea) {
+  width: 100%;
+}
+
+.plugin-setting .dim {
+  font-size: var(--fs-xs);
+}
+
+.plugin-action {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: var(--fs-sm);
+}
+
+.plugin-action-name {
+  flex: 1;
+  min-width: 120px;
+  color: var(--fg);
+}

@@ -12,7 +12,7 @@ import { applyRanges, ensureLanguage, escapeHtml, highlightLines, langReady } fr
 import { findRegExp } from "./find.js";
 import { FilePreview, MarkdownDocument, Media, previewKind, PreviewToggle } from "./Preview.jsx";
 import {
-  IconAsk, IconBack, IconBell, IconBolt, IconCheck, IconFile, IconGauge, IconLayers, IconLock, IconPalette, IconPlus, IconRefresh, IconSearch, IconServer, IconShell, IconSpark, IconSplit, IconSymbol, IconX,
+  IconAsk, IconBack, IconBell, IconBolt, IconCheck, IconFile, IconGauge, IconLayers, IconLock, IconPalette, IconPlugin, IconPlus, IconRefresh, IconSearch, IconServer, IconShell, IconSpark, IconSplit, IconSymbol, IconX,
 } from "./icons.jsx";
 import { MachineSetting } from "./Machine.jsx";
 import { tabIconJPEG, tabIconURL } from "./favicon.js";
@@ -26,6 +26,7 @@ import { SessionBar } from "./phone/Session.jsx";
 import { chime } from "./Notices.jsx";
 import { reloadSecrets, useSecrets } from "./secrets.js";
 import { MaskSecret } from "./Secrets.jsx";
+import { PluginsSettings } from "./Plugins.jsx";
 
 // Modal shell shared by every overlay. Escape retraces the trail of definitions
 // one step; Shift+Escape and a click outside leave it altogether. With nothing
@@ -1088,6 +1089,7 @@ export function SettingsOverlay({
     ...(ask ? [["ask", "Ask", IconAsk, "The Ask panel's prompts"]] : []),
     ...(actions ? [["actions", "Actions", IconBolt, "Commands and prompts to run"]] : []),
     ...(board ? [["board", "Board", IconCheck, "Agent reviews, archiving"]] : []),
+    ["plugins", "Plugins", IconPlugin, "Pages of your own, and what they may do"],
     ["server", "Server", IconServer, update ? `dv v${update.latest} is out` : "Version and restart"],
     ["monitor", "Monitor", IconGauge, trouble ? troubleTitle[trouble] : "This computer, and dv's logs"],
   ];
@@ -1291,6 +1293,7 @@ export function SettingsOverlay({
         {tab === "ask" && ask}
         {tab === "actions" && actions}
         {tab === "board" && board}
+        {tab === "plugins" && <PluginsSettings />}
         {tab === "server" && (
           <>
             <UpdateCheck settings={settings} onChange={onChange} />

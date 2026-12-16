@@ -132,6 +132,13 @@ func (r *Repo) PullRequests() ([]*PR, error) {
 	return prs, nil
 }
 
+// Fork is whether the pull request's branch is on another repository, so
+// Head names no branch of this one.
+func (pr *PR) Fork() bool { return pr.fork }
+
+// HeadRef is where FetchPR keeps the pull request's head.
+func (pr *PR) HeadRef() string { return prRef(pr.Number, "head") }
+
 // prRef is where a reviewed pull request's head or base is kept: dv's own
 // refs, so reading one checks nothing out and leaves every branch as it is.
 func prRef(n int, which string) string { return "refs/dv/pr/" + strconv.Itoa(n) + "/" + which }

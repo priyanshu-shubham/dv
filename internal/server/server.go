@@ -27,6 +27,7 @@ import (
 	"dv/internal/logs"
 	"dv/internal/notify"
 	"dv/internal/permit"
+	"dv/internal/plugin"
 	"dv/internal/store"
 	"dv/internal/symindex"
 	"dv/internal/term"
@@ -419,6 +420,7 @@ func (s *Server) Handler(base string) http.Handler {
 	mux.HandleFunc("GET /api/agent/sessions/{id}/prompts", Guarded(s.handleAgentPrompts))
 	mux.HandleFunc("GET /api/agent/sessions/{id}/edits/{tool}", Guarded(s.handleAgentEdit))
 	mux.HandleFunc("POST /api/agent/sessions/{id}/title", Guarded(s.handleAgentRename))
+	mux.HandleFunc("GET /api/agent/sessions/{id}/reply", Guarded(s.handleAgentReply))
 	mux.HandleFunc("GET /api/agent/sessions/{id}/tools/{tool}", Guarded(s.handleAgentOutput))
 	mux.HandleFunc("GET /api/agent/sessions/{id}/tools/{tool}/image", Guarded(s.handleAgentImage))
 	mux.HandleFunc("GET /api/agent/sessions/{id}/tools/{tool}/live", Guarded(s.handleAgentTaskOutput))
@@ -431,6 +433,9 @@ func (s *Server) Handler(base string) http.Handler {
 	mux.HandleFunc("POST /api/terminals/{id}/start", Guarded(s.handleRestartTerminal))
 	mux.HandleFunc("POST /api/terminals/{id}/ticket", Guarded(s.handleTerminalTicket))
 	mux.HandleFunc("GET /api/terminals/{id}/attach", Guarded(s.handleAttachTerminal))
+
+	plugin.Mount(mux, Guarded, func(m plugin.Manifest, title, body string) { s.notices.Raise(PluginNotice(m, title, body)) })
+	mux.HandleFunc("POST /api/plugins/{id}/actions/{action}/run", Guarded(s.handleRunPluginAction))
 
 	mux.Handle("GET /static/", Static())
 
@@ -635,6 +640,10 @@ func cacheHeaders(h http.Handler) http.Handler {
 		// PDF.js's files are in a folder named for its version.
 		p := strings.TrimPrefix(r.URL.Path, "/")
 		chunk := strings.HasPrefix(p, "chunk-") || strings.HasPrefix(p, "pdfjs-")
+		// A plugin's frame loads dv's fonts from an origin of its own.
+		if strings.HasSuffix(p, ".woff2") {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+		}
 		if chunk || assetVersion != "" && r.URL.Query().Get("v") == assetVersion {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		} else {

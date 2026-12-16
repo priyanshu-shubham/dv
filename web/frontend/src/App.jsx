@@ -15,6 +15,7 @@ import { PRPalette } from "./PullRequests.jsx";
 import { setPaths } from "./links.js";
 import AgentView, { attachKey, ModelsSettings, RESUME } from "./Agent.jsx";
 import TerminalView, { leavesArrows, useTerminals } from "./Terminal.jsx";
+import { pluginsFor, PluginsView, usePlugins } from "./Plugins.jsx";
 import BoardView, {
   CommitRange, commitRev, Guide, GuideStep, pickOf, readRange, ReviewsSettings, stepAim, stepPlaces, stretchOf, UNCOMMITTED, useBoard, useCommitRange, useGuideMarks, useTicketGuide, worktreeAt,
 } from "./Board.jsx";
@@ -35,6 +36,8 @@ import { blockAt } from "./markdown.js";
 import { asMedia } from "./Preview.jsx";
 import {
   BOARD_KEY,
+  REVIEW_KEY,
+  PLUGIN_KEY,
   byLastSent,
   cx,
   applyFileFilters,
@@ -228,9 +231,20 @@ export default function App() {
   // forward: entries are { path, line, top, scroll }, scroll noted on leaving.
   // A folder outside git has nothing to diff, so it opens on its files.
   const folder = meta?.git === false;
-  const modes = useMemo(() => (folder ? FOLDER_MODES : MODES).filter((m) => m !== "terminal" || meta?.terminal), [folder, meta?.terminal]);
+  const plugins = usePlugins();
+  const folderPlugins = useMemo(() => pluginsFor(plugins.on, "folder"), [plugins.on]);
+  // Until the list comes, a page left in Plugins stays there rather than flash another mode.
+  const hasPlugins = folderPlugins.length > 0 || !plugins.data;
+  const modes = useMemo(
+    () => [...(folder ? FOLDER_MODES : MODES).filter((m) => m !== "terminal" || meta?.terminal), ...(folderPlugins.length ? ["plugins"] : [])],
+    [folder, meta?.terminal, folderPlugins.length],
+  );
   const [modePicked, setMode] = usePersisted("mode", "agent", { folder: true });
-  const mode = folder && modePicked === "diff" ? "code" : modePicked;
+  const mode = folder && modePicked === "diff" ? "code" : modePicked === "plugins" && !hasPlugins ? "agent" : modePicked;
+  const [pluginPicked, setPluginPicked] = usePersisted("plugin", "", { folder: true });
+  const pluginShown = folderPlugins.some((p) => p.id === pluginPicked) ? pluginPicked : folderPlugins[0]?.id || "";
+  const [pluginsVisited, setPluginsVisited] = useState(mode === "plugins");
+  if (mode === "plugins" && !pluginsVisited) setPluginsVisited(true);
   const modeRef = useRef(mode);
   modeRef.current = mode;
   // Once opened, the Agent view stays, hidden in the other modes like they are
@@ -1223,7 +1237,7 @@ export default function App() {
       // Board again, from a ticket, is the way back to the board.
       if (next === from && next === "board") return setTicketOpen(null);
       if (next === from) return;
-      if ([next, from].some((m) => m === "agent" || m === "terminal" || m === "board")) return setMode(next);
+      if ([next, from].some((m) => m === "agent" || m === "terminal" || m === "board" || m === "plugins")) return setMode(next);
       const a = at || captureAnchor(from === "diff" ? scrollRef.current : codeRef.current);
       if (next === "code") {
         const path = a?.path || activePath;
@@ -1706,6 +1720,11 @@ export default function App() {
     },
     [scope, setScope, loadDiff, switchMode],
   );
+  useEffect(() => {
+    const asked = sessionStorage.getItem(REVIEW_KEY);
+    sessionStorage.removeItem(REVIEW_KEY);
+    if (asked) api.reviewPR(asked).then((d) => reviewPR(d.pr), (e) => say(`Could not open pull request ${asked}`, e.message));
+  }, []);
   // The page's own actions, which do what their buttons and keys do. What the
   // diff compares is the bar's menu in Diff mode; Files reads by it instead.
   const base = prBase(pr) || meta?.defaultBranch || "";
@@ -2009,6 +2028,10 @@ export default function App() {
   }, [mode, newTerminal]);
 
   // A notice's session, from its toast or a notification clicked.
+  const openPlugin = (id) => {
+    setPluginPicked(id);
+    switchMode("plugins");
+  };
   const openNoticed = (id) => {
     setPromptOpen(false);
     // The Ask panel's conversation is in the panel, not the list.
@@ -2033,6 +2056,7 @@ export default function App() {
     output: (id) => openOverlay({ type: "output", id }),
     terminal: openTerminal,
     board: openBoard,
+    plugin: openPlugin,
   });
   // A command's notification that opened the page shows its output; a
   // terminal's, the terminal.
@@ -2046,6 +2070,9 @@ export default function App() {
     const board = sessionStorage.getItem(BOARD_KEY);
     sessionStorage.removeItem(BOARD_KEY);
     if (board) openBoard(board === "1" ? null : board);
+    const plugin = sessionStorage.getItem(PLUGIN_KEY);
+    sessionStorage.removeItem(PLUGIN_KEY);
+    if (plugin) openPlugin(plugin);
   }, []);
   // Desktop notifications are the browser's to allow, asked when turned on.
   // Hooks are asked after with the sessions, but Settings opens in any mode.
@@ -3121,6 +3148,7 @@ export default function App() {
           mode={mode}
           modes={modes}
           onMode={switchMode}
+          plugins={{ plugins: folderPlugins, picked: pluginShown, onPick: setPluginPicked }}
           attached={attachedCount}
           uncommitted={uncommittedElsewhere}
           files={mode === "code" ? explorer : files}
@@ -3225,6 +3253,16 @@ export default function App() {
               if (builder) setAttachPick(builder);
               switchMode("diff");
             }}
+          />
+        )}
+        {pluginsVisited && (
+          <PluginsView
+            plugins={folderPlugins}
+            states={plugins.states}
+            setState={plugins.setState}
+            picked={pluginShown}
+            active={mode === "plugins"}
+            onOpenSession={openNoticed}
           />
         )}
         {askShown && !askDialog && askProps.ask && <AskPanel {...askProps} />}

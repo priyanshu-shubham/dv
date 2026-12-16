@@ -67,6 +67,7 @@ func dueIn(root string, user, repo *store.Prefs, now time.Time) []scheduled {
 	}
 	if user != nil {
 		add("user", user.All()["actions"], func(a keptAction) bool { return a.Folder != "" && filepath.Clean(a.Folder) == filepath.Clean(root) })
+		list = append(list, pluginsScheduled(root, user)...)
 	}
 	runsMu.Lock()
 	defer runsMu.Unlock()

@@ -1,0 +1,92 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="/plugin-kit/dv.css" />
+    <script src="/plugin-kit/dv.js"></script>
+    <style>
+      body {
+        display: grid;
+        grid-template-rows: auto 1fr;
+      }
+      .dv-split {
+        min-height: 0;
+      }
+      .dv-sidebar {
+        padding-top: 4px;
+      }
+      .side-filter {
+        padding: 4px 8px 8px;
+      }
+      .side-filter .dv-seg {
+        width: 100%;
+      }
+      .side-filter .dv-seg > button {
+        flex: 1;
+        justify-content: center;
+      }
+      .dv-item .dv-sub .when {
+        margin-left: auto;
+      }
+      .item {
+        max-width: 760px;
+        margin: 0 auto;
+        padding: 16px 16px 48px;
+      }
+      .item-head {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        margin-bottom: 4px;
+      }
+      .item-head h2 {
+        flex: 1;
+        min-width: 0;
+      }
+      .meta {
+        margin-bottom: 14px;
+      }
+      textarea.draft {
+        width: 100%;
+        min-height: 160px;
+        font: var(--fs-md) / 1.55 var(--font-ui);
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 10px;
+      }
+      .delegate {
+        display: flex;
+        gap: 6px;
+        margin-top: 8px;
+      }
+      .delegate textarea {
+        flex: 1;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="dv-bar">
+      <button class="dv-btn" id="refresh" title="Run Fetch now, in a new session">Refresh</button>
+      <span class="dv-dim dv-small" id="status"></span>
+      <span class="dv-spacer"></span>
+      <span class="dv-error dv-small" id="error"></span>
+    </div>
+    <div class="dv-split">
+      <aside class="dv-sidebar">
+        <div class="side-filter">
+          <div class="dv-seg" id="filter">
+            <button data-f="open" class="on">Open</button>
+            <button data-f="later">Later</button>
+            <button data-f="closed">Closed</button>
+          </div>
+        </div>
+        <div id="list"></div>
+      </aside>
+      <main class="dv-main" id="main"></main>
+    </div>
+    <script src="app.js"></script>
+  </body>
+</html>
