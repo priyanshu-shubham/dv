@@ -111,14 +111,15 @@ func run() error {
 		showVersion = flag.Bool("version", false, "print version and exit")
 	)
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "usage: dv [flags]\n       dv hub [-port n] [-host addr] [-no-open] [-auth key]\n       dv reset [-y]\n       dv comment <file>[:line[-end]] [message]\n       dv ticket <verb> [args]\n       dv api routes | <METHOD> <path> [JSON]\n\n"+
+		fmt.Fprintf(flag.CommandLine.Output(), "usage: dv [flags]\n       dv hub [-port n] [-host addr] [-no-open] [-auth key]\n       dv reset [-y]\n       dv comment <file>[:line[-end]] [message]\n       dv ticket <verb> [args]\n       dv api routes | <METHOD> <path> [JSON]\n       dv todo add|list|done\n\n"+
 			"Review the current repository's diff in a browser (outside git, read the\n"+
 			"folder's files). hub serves many folders from one port, with a page to\n"+
 			"add, clone and open them. reset deletes the\n"+
 			"review's comments and viewed marks, to start it over. comment adds one\n"+
 			"to the review, for an agent to report what it found (dv comment -h).\n"+
 			"ticket files and reads the board's tickets (dv ticket -h). api is how an\n"+
-			"agent changes dv's settings and asks it things (dv api routes).\n\nflags:\n")
+			"agent changes dv's settings and asks it things (dv api routes). todo\n"+
+			"keeps a session's to-do list (dv todo -h).\n\nflags:\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -141,6 +142,8 @@ func run() error {
 		return ticket(flag.Args()[1:], os.Stdin)
 	case "api":
 		return api(flag.Args()[1:], os.Stdin)
+	case "todo":
+		return todo(flag.Args()[1:], os.Stdin)
 	case "claude":
 		return claude(flag.Args()[1:])
 	case "codex":

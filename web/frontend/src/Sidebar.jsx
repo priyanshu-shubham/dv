@@ -5,6 +5,7 @@ import { useLayer } from "./Overlays.jsx";
 import { ancestorsOf, buildTree, dirPaths, ignoredDirs, visibleRows } from "./tree.js";
 import { AttachButton, ThreadList } from "./Threads.jsx";
 import { SidePanes, usageItem, usePadItem } from "./Panes.jsx";
+import { todoItem } from "./Todos.jsx";
 import { SessionList } from "./Agent.jsx";
 import { TerminalList } from "./Terminal.jsx";
 import { BoardSideList } from "./Board.jsx";
@@ -45,6 +46,7 @@ export default function Sidebar({
       startsFolded: openThreads === 0,
       body: <CommentsList {...comments} threads={threads} />,
     },
+    mode === "agent" && agent.sessions && todoItem(agent),
     usageItem(usage),
     padItem,
   ].filter(Boolean);

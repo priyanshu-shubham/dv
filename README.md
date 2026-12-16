@@ -175,6 +175,12 @@ transcript; in Terminal, what the terminal last printed.
 `dv ticket show ID` prints a board ticket for any session: its branch and
 worktree, request, ticket and plan.
 
+Agent mode's **To do** pane holds what a session left for later. Its agent
+adds what it puts off with `dv todo add "..."`, and you can type your own
+for the open session; **Do it** sends an entry back to its session as a
+message, and takes it off. Other sessions' entries are listed below the open
+one's, and a session's card shows how many it has.
+
 ## What dv keeps, and where
 
 In the repository, in `.dv/` at its root:

@@ -61,6 +61,7 @@ import { useBack } from "./phone/back.js";
 import { Icon as PhoneIcon } from "./phone/icons.jsx";
 import { FileIcon } from "./fileicons.jsx";
 import { Photo } from "./phone/Photo.jsx";
+import { TodoCount } from "./Todos.jsx";
 
 const md = mathSyntax(inlineFiles(codeBlocks(linkPaths(new MarkdownIt({ html: false, linkify: true })))));
 // A command's output is Markdown, or lines of plain text that must stay lines.
@@ -5029,6 +5030,7 @@ export function SessionList({
   onRemove,
   onSettle,
   onRename,
+  todos,
 }) {
   const [filter, setFilter] = useState("");
   const [folded, setFolded] = usePersisted("sessionGroupsFolded", {});
@@ -5210,6 +5212,7 @@ export function SessionList({
               {added[s.id].length} added
             </span>
           )}
+          <TodoCount n={todos?.[s.id]?.length} />
           <span className="spacer" />
           {/* Said once it is worth a thought: below half, every card would say a small number. */}
           {c && pct >= 50 && (

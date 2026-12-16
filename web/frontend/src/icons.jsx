@@ -107,6 +107,7 @@ export const IconChat = svg(
   { stroke: true },
 );
 export const IconPin =svg(<path d="M6 2h4M7 2v4.5L4.5 9h7L9 6.5V2M8 9v5" />, { stroke: true });
+export const IconTodo = svg(<path d="M5.5 4.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0zM5.5 11.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0zM8 4.5h5.5M8 11.5h5.5" />, { stroke: true });
 export const IconArrowUp = svg(<path d="M8 13V3.5M3.5 8L8 3.5 12.5 8" />, { stroke: true });
 export const IconArrowDown = svg(<path d="M8 3v9.5M3.5 8L8 12.5 12.5 8" />, { stroke: true });
 export const IconStop = svg(<rect x="3.5" y="3.5" width="9" height="9" rx="2" />, { stroke: true });

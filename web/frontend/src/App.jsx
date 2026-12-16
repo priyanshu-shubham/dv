@@ -3193,6 +3193,8 @@ export default function App() {
             onRemove: removeSession,
             onSettle: settleSession,
             onRename: (id, title) => api.agentRename(id, title).then(loadSessions, (e) => say("Could not rename the session", e.message)),
+            todos: agent.todos,
+            onChanged: loadSessions,
           }}
           board={{ board, openId: ticketOpen, onOpen: setTicketOpen, requests }}
           guide={guided && mode === "diff" && !phoneApp && <Guide t={guided.t} guide={guided.guide} step={guideStep} onStep={setGuideStep} />}

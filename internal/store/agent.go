@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"time"
 )
 
 const agentName = "agent.json"
@@ -49,6 +50,16 @@ type sessionsDoc struct {
 	// Titles are the ones dv made for sessions their agent never named, kept
 	// here rather than in the transcript, which is the agent's.
 	Titles map[string]Title `json:"titles,omitempty"`
+	Todos  map[string][]Todo `json:"todos,omitempty"`
+}
+
+// Todo is something left for later in a session, sent back to it as a
+// message when the user picks it.
+type Todo struct {
+	ID    int       `json:"id"`
+	Text  string    `json:"text"`
+	Agent bool      `json:"agent,omitempty"` // added by the session's agent, not the user
+	Added time.Time `json:"added"`
 }
 
 // Title is a name dv made for a session from its conversation.
@@ -421,6 +432,66 @@ func (s *Sessions) SetTitle(id string, t Title) error {
 	}
 	s.doc.Titles[id] = t
 	return s.file.save(s.doc)
+}
+
+// Todos are every session's, by session.
+func (s *Sessions) Todos() map[string][]Todo {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sync()
+	return maps.Clone(s.doc.Todos)
+}
+
+func (s *Sessions) AddTodo(id, text string, agent bool) (Todo, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.sync(); err != nil {
+		return Todo{}, err
+	}
+	list := s.doc.Todos[id]
+	t := Todo{ID: 1, Text: text, Agent: agent, Added: time.Now().UTC()}
+	for _, x := range list {
+		t.ID = max(t.ID, x.ID+1)
+	}
+	if s.doc.Todos == nil {
+		s.doc.Todos = map[string][]Todo{}
+	}
+	s.doc.Todos[id] = append(slices.Clone(list), t)
+	return t, s.file.save(s.doc)
+}
+
+func (s *Sessions) ClearTodos(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.sync(); err != nil {
+		return err
+	}
+	if _, ok := s.doc.Todos[id]; !ok {
+		return nil
+	}
+	delete(s.doc.Todos, id)
+	return s.file.save(s.doc)
+}
+
+// TakeTodo removes one of a session's, returning it.
+func (s *Sessions) TakeTodo(id string, todo int) (Todo, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.sync(); err != nil {
+		return Todo{}, false, err
+	}
+	list := s.doc.Todos[id]
+	i := slices.IndexFunc(list, func(t Todo) bool { return t.ID == todo })
+	if i < 0 {
+		return Todo{}, false, nil
+	}
+	t := list[i]
+	if list = slices.Delete(slices.Clone(list), i, i+1); len(list) == 0 {
+		delete(s.doc.Todos, id)
+	} else {
+		s.doc.Todos[id] = list
+	}
+	return t, true, s.file.save(s.doc)
 }
 
 // Set opens or closes a session, reporting whether that changed anything.

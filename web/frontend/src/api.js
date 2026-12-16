@@ -422,6 +422,10 @@ export const api = {
   // settings: { model }, { mode } and/or { effort }.
   agentSettings: (id, settings) => req(`/api/agent/sessions/${id}/settings`, { method: "POST", body: JSON.stringify(settings) }),
   agentRename: (id, title) => req(`/api/agent/sessions/${id}/title`, { method: "POST", body: JSON.stringify({ title }) }),
+  todoAdd: (id, text) => req(`/api/agent/sessions/${id}/todos`, { method: "POST", body: JSON.stringify({ text }) }),
+  todoDone: (id, todo) => req(`/api/agent/sessions/${id}/todos/${todo}`, { method: "DELETE" }),
+  // todoSend sends an entry to its session as a message, taking it off the list.
+  todoSend: (id, todo) => req(`/api/agent/sessions/${id}/todos/${todo}/send`, { method: "POST" }),
 
   // rewind: { prompt, before, conversation, code }. The id that comes back is
   // a new session's when the rewind went past the first prompt.

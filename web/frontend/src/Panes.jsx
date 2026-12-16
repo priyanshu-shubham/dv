@@ -6,7 +6,7 @@ import { AgentIcon, IconChevron, IconMaximize } from "./icons.jsx";
 
 // The sidebar's panes, under the open mode's list. Each mode keeps its own
 // folds, heights and maximised pane, as { [mode]: { [pane]: { folded, h }, max } }.
-const DEFAULTS = { comments: { folded: false, h: 240 }, usage: { folded: true, h: 220 }, pad: { folded: true, h: 180 } };
+const DEFAULTS = { comments: { folded: false, h: 240 }, todo: { folded: false, h: 260 }, usage: { folded: true, h: 220 }, pad: { folded: true, h: 180 } };
 const MIN_H = 64;
 const DOUBLE_MS = 200;
 

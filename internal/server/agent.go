@@ -58,6 +58,7 @@ func (s *Server) handleAgentSessions(w http.ResponseWriter, r *http.Request) {
 		"modes":     agentModes,
 		"mode":      opts.Mode,
 		"usage":     s.agent.Usage(),
+		"todos":     s.saved.Todos(),
 	}
 	if codexInstalled() {
 		out["codex"] = map[string]any{"available": true, "models": codexActionModels(), "usage": agent.CodexUsage()}
@@ -188,6 +189,7 @@ func (s *Server) handleAgentRemove(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	s.saved.ClearTodos(id)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

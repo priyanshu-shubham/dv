@@ -156,7 +156,11 @@ func Open(dir string, user *store.Prefs, notices *notify.Folder) (*Server, error
 		terms: term.New(repo.Root), stopNotices: func() {}, board: board, stopBoard: func() {},
 		stopSchedule: make(chan struct{}),
 	}
-	s.agent.Env = s.sessionEnv
+	// DV_SESSION_ROOT rather than DV_ROOT, which would change which board
+	// `dv ticket` reaches from a worktree.
+	s.agent.Env = func(id string) []string {
+		return append(s.sessionEnv(id), "DV_SESSION="+id, "DV_SESSION_ROOT="+s.repo.Root)
+	}
 	if s.drivesBoard() {
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan struct{})
@@ -172,10 +176,14 @@ func Open(dir string, user *store.Prefs, notices *notify.Folder) (*Server, error
 	s.agent.Suggests = PromptSuggestions(user)
 	general := AgentInstructions(user, repo.IsGit())
 	s.agent.Instructions = func(id string) string {
-		if note := s.chatNote(id); note != "" {
-			return general() + "\n\n" + note
+		notes := general()
+		if s.boardEnv(id) == nil {
+			notes += "\n\n" + todoNote
 		}
-		return general()
+		if note := s.chatNote(id); note != "" {
+			notes += "\n\n" + note
+		}
+		return notes
 	}
 	s.agent.CloseIdle = CloseIdleAfter(user)
 	s.agent.Unasked = UnaskedEdits(user)
@@ -424,6 +432,10 @@ func (s *Server) Handler(base string) http.Handler {
 	mux.HandleFunc("GET /api/agent/sessions/{id}/prompts", Guarded(s.handleAgentPrompts))
 	mux.HandleFunc("GET /api/agent/sessions/{id}/edits/{tool}", Guarded(s.handleAgentEdit))
 	mux.HandleFunc("POST /api/agent/sessions/{id}/title", Guarded(s.handleAgentRename))
+	mux.HandleFunc("GET /api/agent/sessions/{id}/todos", Guarded(s.handleTodos))
+	mux.HandleFunc("POST /api/agent/sessions/{id}/todos", Guarded(s.handleTodoAdd))
+	mux.HandleFunc("DELETE /api/agent/sessions/{id}/todos/{todo}", Guarded(s.handleTodoDone))
+	mux.HandleFunc("POST /api/agent/sessions/{id}/todos/{todo}/send", Guarded(s.handleTodoSend))
 	mux.HandleFunc("GET /api/agent/sessions/{id}/reply", Guarded(s.handleAgentReply))
 	mux.HandleFunc("GET /api/agent/sessions/{id}/tools/{tool}", Guarded(s.handleAgentOutput))
 	mux.HandleFunc("GET /api/agent/sessions/{id}/tools/{tool}/image", Guarded(s.handleAgentImage))
