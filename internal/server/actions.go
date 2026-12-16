@@ -117,6 +117,12 @@ func (s *Server) sendAction(session string, a actionRun) error {
 		s.actions = map[string]ranAction{}
 	}
 	s.actions[session] = ranAction{name: a.Name, close: a.Close && a.Session == ""}
+	if strings.HasPrefix(a.ID, "plugin:") {
+		if s.pluginSessions == nil {
+			s.pluginSessions = map[string]string{}
+		}
+		s.pluginSessions[session] = a.ID
+	}
 	s.actionsMu.Unlock()
 	if _, err := s.sendVia(session, "", a.Prompt, nil, ""); err != nil {
 		s.takeAction(session)

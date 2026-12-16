@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -48,6 +49,31 @@ func pluginRun(m plugin.Manifest, a plugin.Action, st plugin.State, input json.R
 // PluginNotice is a notice from plugin m, which opens its page.
 func PluginNotice(m plugin.Manifest, title, body string) notify.Notice {
 	return notify.Notice{ID: noticeID(), Kind: notify.Done, Plugin: m.ID, Title: title, Where: m.Name, Body: body, Format: notify.Markdown}
+}
+
+// sessionEnv is what a session's process gets: a board agent's, or a plugin
+// action's.
+func (s *Server) sessionEnv(session string) []string {
+	if env := s.boardEnv(session); env != nil {
+		return env
+	}
+	s.actionsMu.Lock()
+	action := s.pluginSessions[session]
+	s.actionsMu.Unlock()
+	if action == "" {
+		return nil
+	}
+	return append(s.ownEnv(), pluginEnv(action)...)
+}
+
+// ownEnv points `dv api` and `dv` at this dv, from any directory a script or
+// agent goes to: they would otherwise look for the dv serving where they are.
+func (s *Server) ownEnv() []string {
+	env := []string{"DV_ROOT=" + s.repo.Root}
+	if exe, err := os.Executable(); err == nil {
+		env = append(env, "PATH="+filepath.Dir(exe)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	}
+	return env
 }
 
 // pluginEnv is what a plugin's command runs with, given its action's id.

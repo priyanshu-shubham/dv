@@ -23,7 +23,7 @@
     {
       "id": "send",
       "name": "Send reply",
-      "prompt": "Send my reply to this item, exactly as the draft has it, through the item's source (the reply in its thread, the comment on its ticket or PR). Then mark it sent: `dv api PATCH /api/plugins/triage/data/inbox/<key, / as %2F> '{\"status\": \"sent\"}'`. If it can't be sent, set \"error\" on the item to why instead.\n\n{{input}}"
+      "prompt": "Send my reply to this item, exactly as the draft has it, through the item's source (the reply in its thread, the comment on its ticket or PR). Then mark it sent: `dv api PATCH /api/plugins/triage/data/inbox/<key, with / as %2F and # as %23> '{\"status\": \"sent\"}'`. If it can't be sent, set \"error\" on the item to why instead.\n\n{{input}}"
     }
   ]
 }

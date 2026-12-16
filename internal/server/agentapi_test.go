@@ -30,6 +30,9 @@ func TestAgentGate(t *testing.T) {
 		{"DELETE", "/api/threads/x", true, http.StatusForbidden},
 		{"GET", "/", true, http.StatusForbidden},
 		{"PATCH", "/api/prefs", false, http.StatusTeapot},
+		{"PUT", "/api/plugins/triage/data/inbox/github:o%2Fr%237", true, http.StatusTeapot},
+		{"PUT", "/myrepo/api/plugins/triage/data/inbox/a%2Fb", true, http.StatusTeapot},
+		{"PUT", "/api/plugins/triage/data/inbox/a/b", true, http.StatusForbidden},
 	} {
 		r := httptest.NewRequest(c.method, c.path, nil)
 		if c.agent {

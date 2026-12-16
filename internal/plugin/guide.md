@@ -104,7 +104,10 @@ folders.
   output shows in dv as a command action's does. It runs with `DV_PLUGIN`
   (the id), `DV_PLUGIN_DIR` (the plugin's folder) and `DV_PLUGIN_FILES` (its
   files folder, below) set, and writes the store with `dv api` as an agent
-  does. The page's input comes as JSON on its stdin, and in
+  does. It starts in the folder the plugin runs in, and `dv api` reaches
+  dv from any directory it moves to, as `DV_ROOT` and `PATH` point at the
+  dv that ran it. A prompt action's session gets the same. The page's input
+  comes as JSON on its stdin, and in
   `DV_PLUGIN_INPUT` when under 64 KB. Each run of an `input` command is one
   of its own, so a second item doesn't wait on the first. The user sees
   every command when turning the plugin on.
@@ -296,7 +299,12 @@ dv's design rules, which the user holds dv to:
 ## The store from an agent
 
 An action's agent, or any agent in a dv session, reads and writes the store
-with `dv api`. A key with `/` in it is written `%2F` in a path.
+with `dv api`. Keys can hold any characters, but in a path some must be
+percent-encoded: `/` as `%2F`, `#` as `%23`, `?` as `%3F`, `%` as `%25`
+and a space as `%20`. So `github:owner/repo#12` is
+`.../data/inbox/github:owner%2Frepo%2312`. Unencoded, a `#` cuts the key
+short, and a `/` makes a path dv refuses. A key in a JSON body (a bulk
+write's `items`) is written as is. The page's `dv.data` encodes keys itself.
 
 ```sh
 dv api GET  /api/plugins/triage/data/inbox

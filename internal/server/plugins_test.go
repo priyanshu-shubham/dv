@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"dv/internal/notify"
 	"dv/internal/plugin"
 	"dv/internal/store"
 )
@@ -77,6 +79,36 @@ func TestPluginsScheduled(t *testing.T) {
 	}
 	if s.Mode != "" {
 		t.Errorf("the manifest's mode %q was taken; only the user picks one past plan", s.Mode)
+	}
+}
+
+// A plugin action's session reaches its own dv with dv api from any
+// directory, and other sessions are left as they were.
+func TestPluginSessionEnv(t *testing.T) {
+	cfg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	dir := filepath.Join(cfg, "dv", "plugins", "inbox")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "index.html"), []byte("x"), 0o644)
+	os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(`{"name": "Inbox"}`), 0o644)
+	user, _ := store.OpenUserPrefs()
+	center := notify.New(func() time.Duration { return time.Hour })
+	defer center.Close()
+	s, err := Open(t.TempDir(), user, center.Folder("", "folder"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	s.pluginSessions = map[string]string{"p": "plugin:inbox:fetch"}
+	env := strings.Join(s.sessionEnv("p"), "\n")
+	for _, want := range []string{"DV_ROOT=" + s.repo.Root, "DV_PLUGIN=inbox", "DV_PLUGIN_DIR=" + dir, "PATH="} {
+		if !strings.Contains(env, want) {
+			t.Errorf("a plugin's session has no %s in:\n%s", want, env)
+		}
+	}
+	if env := s.sessionEnv("other"); env != nil {
+		t.Errorf("another session got %v", env)
 	}
 }
 

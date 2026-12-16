@@ -49,7 +49,7 @@ var AgentRoutes = []AgentRoute{
 	{"GET", "/api/plugins/{id}/data/{collection}", `A plugin's documents, {items: [{key, value, updated}]}; ?where={"status":"open"}&order=field&desc=1&limit=50 narrows them.`},
 	{"POST", "/api/plugins/{id}/data/{collection}", `Writes many at once: {"items": [{"key", "value"}], "merge": true keeps fields not given, "replace": true deletes the rest}.`},
 	{"DELETE", "/api/plugins/{id}/data/{collection}", "Empties a collection."},
-	{"GET", "/api/plugins/{id}/data/{collection}/{key}", "One document. A key with / in it is written %2F."},
+	{"GET", "/api/plugins/{id}/data/{collection}/{key}", "One document. In a path, a key's / # ? % and spaces are written %2F %23 %3F %25 %20."},
 	{"PUT", "/api/plugins/{id}/data/{collection}/{key}", "Sets one document; the body is its value."},
 	{"PATCH", "/api/plugins/{id}/data/{collection}/{key}", "Merges the body into one document, as a JSON merge patch: null removes a field."},
 	{"DELETE", "/api/plugins/{id}/data/{collection}/{key}", "Deletes one document."},
@@ -92,7 +92,8 @@ func (s *Server) handleAgentReply(w http.ResponseWriter, r *http.Request) {
 // AgentGate turns away a call from `dv api` to a route not in AgentRoutes.
 func AgentGate(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if isAgent(r) && !agentMay(r.Method, folderPath(r.URL.Path)) {
+		// Escaped, so a %2F inside a segment, as in a plugin store's key, stays in it.
+		if isAgent(r) && !agentMay(r.Method, folderPath(r.URL.EscapedPath())) {
 			writeErr(w, http.StatusForbidden, errors.New("not one of dv's routes for agents; `dv api routes` lists them"))
 			return
 		}

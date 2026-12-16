@@ -102,6 +102,10 @@ type Server struct {
 	ran       map[string]*ranCommand // by action, its latest run, for its output
 	threads   map[string]string      // by terminal, the Codex thread its action began
 	closing   bool
+	// The sessions plugins' actions started, by id, each its action's: their
+	// processes get the plugin's environment however often they start.
+	// Guarded by actionsMu.
+	pluginSessions map[string]string
 
 	scheduling   sync.Once
 	stopSchedule chan struct{}
@@ -152,7 +156,7 @@ func Open(dir string, user *store.Prefs, notices *notify.Folder) (*Server, error
 		terms: term.New(repo.Root), stopNotices: func() {}, board: board, stopBoard: func() {},
 		stopSchedule: make(chan struct{}),
 	}
-	s.agent.Env = s.boardEnv
+	s.agent.Env = s.sessionEnv
 	if s.drivesBoard() {
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan struct{})

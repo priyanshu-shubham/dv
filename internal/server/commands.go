@@ -114,7 +114,9 @@ func (s *Server) runCommand(a actionRun, argv ...string) error {
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = s.repo.Root
 	cmd.Env = append(os.Environ(), "DV_REPO="+s.repo.MainRoot(), "DV_WORKTREE="+s.repo.Root, "DV_BRANCH="+s.repo.Head().Branch)
-	cmd.Env = append(cmd.Env, pluginEnv(a.ID)...)
+	if env := pluginEnv(a.ID); env != nil {
+		cmd.Env = append(append(cmd.Env, env...), s.ownEnv()...)
+	}
 	if a.Input != nil {
 		cmd.Stdin = bytes.NewReader(a.Input)
 		if len(a.Input) <= 64<<10 {
