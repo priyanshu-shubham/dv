@@ -13,8 +13,8 @@ const MAX_PAIRS = 4e6;
 
 // separatorFor is a tab for TSV, else whichever of , ; or tab the first line
 // has most of: a CSV from a locale writing 1,5 for 1.5 is split on semicolons.
-function separatorFor(path, first) {
-  if (/\.tsv$/i.test(path)) return "\t";
+export function separatorFor(tsv, first) {
+  if (tsv) return "\t";
   let best = ",";
   let most = 0;
   for (const s of [",", ";", "\t"]) {
@@ -68,7 +68,7 @@ const isNumber = (s) => s !== "" && /\d/.test(s) && NUMBER.test(s.trim());
 
 // numericColumns are those whose filled cells are nearly all numbers, which
 // line up on the right and sort by value.
-function numericColumns(rows, width) {
+export function numericColumns(rows, width) {
   return Array.from({ length: width }, (_, c) => {
     let filled = 0;
     let numbers = 0;
@@ -161,7 +161,7 @@ function withGaps(rows) {
 export function CsvPreview({ path, oldLines, newLines }) {
   const both = !!(oldLines && newLines);
   const lines = newLines || oldLines;
-  const sep = separatorFor(path, lines[0] || "");
+  const sep = separatorFor(/\.tsv$/i.test(path), lines[0] || "");
   const [sort, setSort] = useState(null);
   const [all, setAll] = useState(false);
 

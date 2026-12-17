@@ -4486,7 +4486,7 @@ a.path-link > .file-icon {
   background: var(--border);
 }
 
-.md-preview table {
+.md-preview table:not(.csv-table) {
   display: block;
   width: max-content;
   max-width: 100%;
@@ -4494,12 +4494,12 @@ a.path-link > .file-icon {
   border-collapse: collapse;
 }
 
-.md-preview :is(th, td) {
+.md-preview :is(th, td):not(.csv-table *) {
   padding: calc(5px * var(--space)) calc(12px * var(--space));
   border: 1px solid var(--border);
 }
 
-.md-preview th {
+.md-preview th:not(.csv-table *) {
   background: var(--bg-panel);
   font-weight: 600;
   text-align: left;
@@ -8446,7 +8446,7 @@ button.ghost.agent-context {
 }
 
 .agent-text pre,
-.agent-text table {
+.agent-text table:not(.csv-table) {
   max-width: 100%;
   overflow-x: auto;
   font-size: var(--fs-xs);
@@ -8589,6 +8589,107 @@ div.math-tex .katex-display {
   color: var(--accent);
 }
 
+.mermaid-enlarge {
+  right: calc(8px + var(--ctl-h));
+}
+
+.code-block .mermaid-enlarge {
+  right: calc(12px + 2 * var(--ctl-h));
+}
+
+.mermaid-block.source .mermaid-enlarge {
+  display: none;
+}
+
+.modal.diagram-viewer {
+  width: min(1400px, 100%);
+  height: 90vh;
+  max-height: 90vh;
+}
+
+.diagram-scale {
+  min-width: 4.5em;
+  font-variant-numeric: tabular-nums;
+}
+
+.diagram-stage {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-panel);
+  cursor: grab;
+  touch-action: none;
+}
+
+.diagram-stage:active {
+  cursor: grabbing;
+}
+
+.diagram-canvas {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding: 24px;
+}
+
+/* Mermaid caps its width inline, at the size it was drawn. */
+.diagram-canvas svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none !important;
+}
+
+/* A CSV block reads as its table, which the strip's button turns back into
+   the code; the strip is the block's, so the button sits in it, by Copy. */
+.csv-block:not(.source) > pre,
+.csv-block.source > .csv-scroll {
+  display: none;
+}
+
+.csv-block > .csv-scroll {
+  max-height: 60vh;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-lg);
+  background: var(--bg-panel);
+}
+
+.code-block[data-lang] .csv-block > :is(pre, .csv-scroll) {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.csv-block .csv-table :is(th, td) {
+  font-size: var(--fs-xs);
+}
+
+/* Without a strip, as in a Markdown file, the button hangs over the table's corner. */
+:not(.code-block) > .csv-block {
+  position: relative;
+}
+
+.md-preview .csv-block {
+  margin: 0 0 1em;
+}
+
+.csv-block:hover .mermaid-toggle,
+.csv-block.source .mermaid-toggle {
+  visibility: visible;
+}
+
+.code-block .csv-block .mermaid-toggle {
+  visibility: visible;
+  background: none;
+}
+
+.code-block .csv-block .mermaid-toggle:hover {
+  background: var(--bg-hover);
+}
+
+.csv-block.source .mermaid-toggle {
+  color: var(--accent);
+}
+
 .mermaid-error {
   margin-top: 4px;
   color: var(--fg-3);
@@ -8601,7 +8702,8 @@ div.math-tex .katex-display {
   }
 }
 
-.agent-text table {
+/* A CSV block's table is drawn as a file's is, so these leave it alone. */
+.agent-text table:not(.csv-table) {
   display: block;
   width: max-content;
   border-collapse: collapse;
@@ -8609,35 +8711,35 @@ div.math-tex .katex-display {
 
 /* Rounded, lined only between rows, the head shaded. The ring is a shadow, as
    a collapsed table's own border would square the corners off. */
-:is(.agent-text, .md-preview) table {
+:is(.agent-text, .md-preview) table:not(.csv-table) {
   border-collapse: separate;
   border-spacing: 0;
   border-radius: var(--r-lg);
   box-shadow: inset 0 0 0 1px var(--border-soft);
 }
 
-:is(.agent-text, .md-preview) :is(th, td) {
+:is(.agent-text, .md-preview) :is(th, td):not(.csv-table *) {
   padding: calc(5px * var(--space)) calc(12px * var(--space));
   border: 0;
   border-bottom: 1px solid var(--border-soft);
   text-align: left;
 }
 
-:is(.agent-text, .md-preview) tr:last-child > td {
+:is(.agent-text, .md-preview) tr:last-child > td:not(.csv-table *) {
   border-bottom: 0;
 }
 
-:is(.agent-text, .md-preview) th {
+:is(.agent-text, .md-preview) th:not(.csv-table *) {
   background: var(--bg-panel);
   color: var(--fg);
   font-weight: 600;
 }
 
-:is(.agent-text, .md-preview) th:first-child {
+:is(.agent-text, .md-preview) th:first-child:not(.csv-table *) {
   border-top-left-radius: var(--r-lg);
 }
 
-:is(.agent-text, .md-preview) th:last-child {
+:is(.agent-text, .md-preview) th:last-child:not(.csv-table *) {
   border-top-right-radius: var(--r-lg);
 }
 

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal } from "react-dom";
 import { api } from "./api.js";
 import { drawDiagrams } from "./diagrams.js";
+import { drawTables } from "./tables.js";
 import { drawMath } from "./math.js";
 import { ensureLanguage } from "./highlight.js";
 import { blockAt, isMarkdown, renderMarkdown } from "./markdown.js";
@@ -57,6 +58,7 @@ export function MarkdownPreview({ lines, was, path, side = "new", scope, onOpenF
   const ref = useRef(null);
   useLayoutEffect(() => {
     drawDiagrams(ref.current);
+    drawTables(ref.current);
     drawMath(ref.current);
   });
 

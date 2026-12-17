@@ -14,8 +14,10 @@ let watching = false;
 
 const theme = () => document.documentElement.dataset.theme || "dark";
 
-const TOGGLE =
+export const TOGGLE =
   '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 2.5L2 8l3.5 5.5M10.5 2.5L14 8l-3.5 5.5"/></svg>';
+const ENLARGE =
+  '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5L9 7M2.5 13.5L7 9"/></svg>';
 
 // drawDiagrams draws the finished Mermaid code blocks under root. One still
 // being written would be drawn over and over as it grows, if it parsed at all.
@@ -70,8 +72,17 @@ function put(box, { svg, error }) {
     label();
   });
   label();
+  const enlarge = document.createElement("button");
+  enlarge.className = "ghost mermaid-toggle mermaid-enlarge";
+  enlarge.innerHTML = ENLARGE;
+  enlarge.title = "Enlarge the diagram";
+  enlarge.addEventListener("click", (e) => {
+    e.stopPropagation();
+    // Loaded on use: the viewer brings dv's overlays, which import this file.
+    import("./DiagramZoom.jsx").then((m) => m.openDiagram(svg));
+  });
   box.prepend(diagram);
-  box.append(toggle);
+  box.append(enlarge, toggle);
   box.classList.add("drawn");
   watchTheme();
 }
