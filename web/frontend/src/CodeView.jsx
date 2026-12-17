@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "./api.js";
-import { DiffBody } from "./FileDiff.jsx";
+import { DiffBody, DownloadButton, UnshownNote } from "./FileDiff.jsx";
 import { AttachButton, Composer, ThreadList } from "./Threads.jsx";
 import { newLineFor } from "./hunks.js";
 import { ensureLanguage } from "./highlight.js";
@@ -117,6 +117,7 @@ export default function CodeView({
           <IconComment size={12} />
           <span className="btn-label">Comment</span>
         </button>
+        <DownloadButton path={path} scope={scope} side={side} />
         <AttachButton onClick={(to) => onAttach({ kind: "file", file: path }, to)} ask={() => ({ a: { kind: "file", file: path } })} what="this file" />
       </header>
       {(fileThreads.length > 0 || fileComposing) && (
@@ -145,8 +146,7 @@ export default function CodeView({
         {media && <Media type={media.type} src={api.mediaURL(path, scope, side, media.stamp)} />}
         {!media && error && <div className="file-note error">{error}</div>}
         {!media && !fd && !error && <div className="file-note">Loading...</div>}
-        {!media && fd?.binary && <div className="file-note">Binary file - not shown.</div>}
-        {!media && fd?.tooLarge && <div className="file-note">File is too large to display.</div>}
+        {!media && <UnshownNote fd={fd} />}
         {readable && kind === "markdown" && preview && (
           <MarkdownDocument
             lines={lines}

@@ -10,7 +10,7 @@ import { hunkOf, PickBar, usePick } from "./phone/Pick.jsx";
 import { AttachButton, ThreadList, Composer } from "./Threads.jsx";
 import { api } from "./api.js";
 import { asMedia, FilePreview, MarkdownDocument, MediaCompare, previewKind, PreviewToggle } from "./Preview.jsx";
-import { IconCheck, IconChevron, IconChevronDown, IconComment, IconFile, IconSplit, IconUndo, IconX } from "./icons.jsx";
+import { IconCheck, IconChevron, IconChevronDown, IconComment, IconDownload, IconFile, IconSplit, IconUndo, IconX } from "./icons.jsx";
 import { FileIcon } from "./fileicons.jsx";
 import { codeRowHeight } from "./appearance.js";
 
@@ -210,8 +210,9 @@ function FileDiff({
         <div className={cx("file-body", wrap && "wrap")}>
           {loading && <div className="file-note">Loading...</div>}
           {error && <div className="file-note error">{error}</div>}
-          {fd?.binary && <div className="file-note">Binary file - not shown.</div>}
-          {fd?.tooLarge && <div className="file-note">File is too large to display.</div>}
+          <UnshownNote fd={fd}>
+            <DownloadButton path={entry.path} scope={scope} side={entry.status === "D" ? "old" : "new"} className="" />
+          </UnshownNote>
           {fd && !fd.binary && !fd.tooLarge && previewing && kind === "markdown" && (
             <MarkdownDocument
               lines={fd.newLines}
@@ -266,6 +267,32 @@ function FileDiff({
 }
 
 export default memo(FileDiff);
+
+export function DownloadButton({ path, scope, side, className = "view-file" }) {
+  const save = () => {
+    const a = document.createElement("a");
+    a.href = api.downloadURL(path, scope, side);
+    a.download = "";
+    a.click();
+  };
+  return (
+    <button className={className} onClick={save} title="Download the file">
+      <IconDownload size={12} />
+      <span className="btn-label">Download</span>
+    </button>
+  );
+}
+
+// UnshownNote says why a file's text isn't shown; children, as a download, go beside it.
+export function UnshownNote({ fd, children }) {
+  if (!fd?.binary && !fd?.tooLarge) return null;
+  return (
+    <div className="file-note skipped">
+      <span>{fd.binary ? "Binary file - not shown." : "File is too large to display."}</span>
+      {children}
+    </div>
+  );
+}
 
 // Found draws a piece of a header's text with find in page's matches marked,
 // the way a code line's are. ranges are offsets into the whole string, which

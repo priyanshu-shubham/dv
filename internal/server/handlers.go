@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
 	"net/http"
 	"net/url"
@@ -267,6 +268,10 @@ func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lines, at, err := repo.FileAt(path, sc, q.Get("side") == "old")
+	if binary := errors.Is(err, gitx.ErrBinary); binary || errors.Is(err, gitx.ErrTooLarge) {
+		writeJSON(w, http.StatusOK, map[string]any{"path": path, "binary": binary, "tooLarge": !binary})
+		return
+	}
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
@@ -285,22 +290,13 @@ func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 // page's reach.
 func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Query().Get("path")
-	if !filepath.IsLocal(filepath.FromSlash(path)) {
-		writeErr(w, http.StatusBadRequest, fmt.Errorf("%q is not a path inside the repository", path))
-		return
-	}
 	ctype := gitx.MediaType(path)
 	if ctype == "" {
 		writeErr(w, http.StatusUnsupportedMediaType, fmt.Errorf("%s is not an image, video or sound", path))
 		return
 	}
-	repo, sc, ok := s.diffIn(w, r)
+	f, modified, ok := s.openAt(w, r, path)
 	if !ok {
-		return
-	}
-	f, modified, err := repo.OpenAt(path, sc, r.URL.Query().Get("side") == "old")
-	if err != nil {
-		writeErr(w, http.StatusNotFound, err)
 		return
 	}
 	defer f.Close()
@@ -316,6 +312,42 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-cache")
 	http.ServeContent(w, r, "", modified, f)
+}
+
+// handleDownload serves any file off the scope's new side, or with side=old
+// its old one, to be saved: as bytes of no type, so the browser never renders
+// it, which is what lets it be any file at all.
+func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Query().Get("path")
+	f, modified, ok := s.openAt(w, r, path)
+	if !ok {
+		return
+	}
+	defer f.Close()
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(path)}))
+	w.Header().Set("Content-Security-Policy", "sandbox")
+	w.Header().Set("Cache-Control", "no-cache")
+	http.ServeContent(w, r, "", modified, f)
+}
+
+// openAt opens path on the side of the scope the request names, or writes why not.
+func (s *Server) openAt(w http.ResponseWriter, r *http.Request, path string) (io.ReadSeekCloser, time.Time, bool) {
+	if !filepath.IsLocal(filepath.FromSlash(path)) {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("%q is not a path inside the repository", path))
+		return nil, time.Time{}, false
+	}
+	repo, sc, ok := s.diffIn(w, r)
+	if !ok {
+		return nil, time.Time{}, false
+	}
+	f, modified, err := repo.OpenAt(path, sc, r.URL.Query().Get("side") == "old")
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return nil, time.Time{}, false
+	}
+	return f, modified, true
 }
 
 // handleView serves a file from anywhere on disk, for a reply to show, at a

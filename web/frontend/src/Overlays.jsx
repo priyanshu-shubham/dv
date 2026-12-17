@@ -4,7 +4,7 @@ import { api, RESTART_KEY } from "./api.js";
 import { boot, slug } from "./boot.js";
 import { commentsOn, NO_EXPAND, noop } from "./CodeView.jsx";
 import { CONTEXT_LINES, PRChip } from "./Header.jsx";
-import { DiffBody } from "./FileDiff.jsx";
+import { DiffBody, DownloadButton, UnshownNote } from "./FileDiff.jsx";
 import { plainDiff } from "./hunks.js";
 import { blockAt } from "./markdown.js";
 import { cx, isMac, isTyping, LRM, modKey, openFolderSession, relTime, statusLabel, useCopy, useDebounced, useMedia } from "./util.js";
@@ -751,6 +751,7 @@ export function FileViewer({
         )}
         <span className="spacer" />
         {kind && fd && <PreviewToggle kind={kind} on={preview} onChange={togglePreview} />}
+        {!draft && <DownloadButton path={file} scope={side && scope} side={side} className="ghost" />}
         <button className="ghost" onClick={onClose}>
           <IconX size={13} />
         </button>
@@ -758,6 +759,7 @@ export function FileViewer({
       <div className="viewer-body" ref={bodyRef}>
         {error && <div className="empty error">{error}</div>}
         {!data && !error && <div className="empty">Loading...</div>}
+        <UnshownNote fd={data} />
         {data?.media && <Media type={data.media} src={api.mediaURL(file, scope, side, data.stamp)} />}
         {fd && rendered && (
           <div className="file-body">

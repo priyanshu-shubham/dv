@@ -325,6 +325,7 @@ func (s *Server) Handler(base string) http.Handler {
 	mux.HandleFunc("GET /api/version", s.handleVersion)
 	mux.HandleFunc("GET /api/file", s.handleFile)
 	mux.HandleFunc("GET /api/media", s.handleMedia)
+	mux.HandleFunc("GET /api/download", s.handleDownload)
 	mux.HandleFunc("GET /api/view/{path...}", Guarded(s.handleView))
 	mux.HandleFunc("GET /api/files", s.handleFiles)
 	mux.HandleFunc("GET /api/tree", s.handleTree)

@@ -226,6 +226,14 @@ export const api = {
     return `${base}/api/media?${p}`;
   },
 
+  // downloadURL saves any file off the scope's new side, or its old one.
+  downloadURL: (path, scope, side) => {
+    const p = scope ? scopeQuery(scope) : new URLSearchParams();
+    p.set("path", path);
+    if (side === "old") p.set("side", "old");
+    return `${base}/api/download?${p}`;
+  },
+
   // inTicket, here and in symbols and search, looks in that board ticket's
   // worktree, whose paths come back as its own.
   files: (q, limit = 60, inTicket = "") => req(`/api/files?${new URLSearchParams({ q, limit: String(limit), in: inTicket })}`),

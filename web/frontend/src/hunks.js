@@ -449,6 +449,7 @@ export function codeHunks(fd) {
 // plainDiff is a file read whole as a diff that changed nothing, its lines on
 // the side they were read from.
 export function plainDiff(r, side = "new") {
+  if (!r.lines) return { path: r.path, binary: r.binary, tooLarge: r.tooLarge };
   const n = r.lines.length;
   const old = side === "old";
   return { path: r.path, lang: r.lang, oldLines: old ? r.lines : [], newLines: old ? [] : r.lines, ops: [{ k: EQUAL, os: 0, ol: n, ns: 0, nl: n }] };
