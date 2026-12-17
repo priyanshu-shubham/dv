@@ -13,12 +13,14 @@ import { AttachButton, Composer, ThreadList } from "./Threads.jsx";
 import { cx, excerptOf, pressedWith, searchSeed, SELECTION_SETTLE_MS } from "./util.js";
 import { IconEye } from "./icons.jsx";
 import { PdfView } from "./Pdf.jsx";
+import { CsvPreview } from "./Csv.jsx";
 import { absolute } from "./shown.js";
 
 const SVG = "image/svg+xml";
 
-// previewKind is what Preview toggles a file's lines to: "markdown", "svg", "html" or "".
-export const previewKind = (path) => (isMarkdown(path) ? "markdown" : /\.svg$/i.test(path) ? "svg" : /\.html?$/i.test(path) ? "html" : "");
+// previewKind is what Preview toggles a file's lines to: "markdown", "svg", "html", "csv" or "".
+export const previewKind = (path) =>
+  isMarkdown(path) ? "markdown" : /\.svg$/i.test(path) ? "svg" : /\.html?$/i.test(path) ? "html" : /\.[ct]sv$/i.test(path) ? "csv" : "";
 
 // asMedia is whether a listed file is shown as media in place of lines. An SVG
 // is text as well, so it keeps its lines and previews instead.
@@ -284,9 +286,13 @@ export function SvgPreview({ oldLines, newLines }) {
   return <MediaCompare type={SVG} oldSrc={src(oldLines)} newSrc={src(newLines)} />;
 }
 
-// FilePreview is the preview of a file that is not Markdown: SVG or HTML.
-export const FilePreview = ({ path, oldLines, newLines }) =>
-  previewKind(path) === "html" ? <HtmlPreview path={path} oldLines={oldLines} newLines={newLines} /> : <SvgPreview oldLines={oldLines} newLines={newLines} />;
+// FilePreview is the preview of a file that is not Markdown: SVG, HTML or CSV.
+export function FilePreview({ path, oldLines, newLines }) {
+  const kind = previewKind(path);
+  if (kind === "html") return <HtmlPreview path={path} oldLines={oldLines} newLines={newLines} />;
+  if (kind === "csv") return <CsvPreview path={path} oldLines={oldLines} newLines={newLines} />;
+  return <SvgPreview oldLines={oldLines} newLines={newLines} />;
+}
 
 // HtmlPreview draws an HTML file's lines as a page, before and after as an
 // SVG's are. Its relative URLs - styles, scripts, pictures - are read beside
@@ -384,8 +390,8 @@ function duration(s) {
 }
 
 export function PreviewToggle({ on, onChange, kind }) {
-  const what = kind === "svg" ? "image" : kind === "html" ? "page" : "Markdown";
-  const source = kind === "svg" ? "SVG" : kind === "html" ? "HTML" : "Markdown";
+  const what = kind === "svg" ? "image" : kind === "html" ? "page" : kind === "csv" ? "table" : "Markdown";
+  const source = kind === "svg" ? "SVG" : kind === "html" ? "HTML" : kind === "csv" ? "CSV" : "Markdown";
   return (
     <button
       className={cx("btn", on && "on")}

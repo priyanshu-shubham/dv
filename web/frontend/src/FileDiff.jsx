@@ -28,12 +28,13 @@ function FileDiff({
   const [expanded, setExpanded] = useState({});
   const [selection, setSelection] = useState(null); // { side, start, end }
   const [, forceRender] = useState(0);
-  // A Markdown file can be read as it comes out of the change, rendered, and an
-  // SVG drawn before and after. Other media only ever shows as itself.
+  // A Markdown file can be read as it comes out of the change, rendered, an
+  // SVG drawn before and after, and a CSV as the rows it changed. Other media
+  // only ever shows as itself.
   const [preview, setPreview] = useState(false);
   const media = asMedia(entry);
   const kind = previewKind(entry.path);
-  const previewable = kind === "svg" || kind === "html" || (kind === "markdown" && entry.status !== "D");
+  const previewable = !!kind && (kind !== "markdown" || entry.status !== "D");
   const previewing = previewable && preview;
 
   useEffect(() => {

@@ -4585,6 +4585,144 @@ a.path-link > .file-icon {
   padding: 0;
 }
 
+/* A scroller of its own, so the header stays put over the rows of a long file. */
+.csv-scroll {
+  max-height: 75vh;
+  overflow: auto;
+}
+
+.csv-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font: var(--fs-sm) / 1.5 var(--font-mono);
+}
+
+.csv-table :is(th, td) {
+  max-width: 32em;
+  padding: 3px 12px;
+  overflow: hidden;
+  border-right: 1px solid var(--border-soft);
+  border-bottom: 1px solid var(--border-soft);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.csv-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg-panel);
+  border-bottom-color: var(--border);
+  color: var(--fg);
+  font: 600 var(--fs-sm) / 1.5 var(--font-ui);
+}
+
+.csv-table th.sortable {
+  cursor: pointer;
+}
+
+.csv-table th.sortable:hover {
+  background: linear-gradient(var(--bg-hover), var(--bg-hover)) var(--bg-panel);
+}
+
+.csv-table th.changed {
+  box-shadow: inset 0 -2px var(--mod);
+}
+
+.csv-sort {
+  margin-left: 4px;
+  color: var(--accent);
+}
+
+.csv-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The row numbers and the first column, most often what names the row, stay
+   put as a wide sheet scrolls sideways; the first column's left edge is the
+   numbers' fixed width. */
+.csv-table .csv-ln {
+  position: sticky;
+  left: 0;
+  box-sizing: border-box;
+  width: 5em;
+  min-width: 5em;
+  padding: 3px 8px;
+  background: var(--bg-panel);
+  color: var(--fg-4);
+  text-align: right;
+  user-select: none;
+}
+
+.csv-table :is(th, td):nth-child(2):not([colspan]) {
+  position: sticky;
+  left: 5em;
+  max-width: 16em;
+  background-color: var(--bg-panel);
+  border-right-color: var(--border);
+}
+
+.csv-table thead :is(.csv-ln, th:nth-child(2)) {
+  z-index: 2;
+}
+
+@media (max-width: 760px) {
+  .csv-table :is(th, td):nth-child(2):not([colspan]) {
+    left: auto;
+  }
+}
+
+/* A tint laid as an image, so a pinned cell keeps its panel colour under it
+   and hides what scrolls beneath. */
+.csv-table tr.csv-add {
+  --csv-tint: var(--add-bg);
+}
+
+.csv-table tr.csv-del {
+  --csv-tint: var(--del-bg);
+}
+
+.csv-table tr.csv-add td.changed {
+  --csv-tint: var(--add-word);
+}
+
+.csv-table tr.csv-del td.changed {
+  --csv-tint: var(--del-word);
+}
+
+.csv-table tr:is(.csv-add, .csv-del) td {
+  background-image: linear-gradient(var(--csv-tint), var(--csv-tint));
+}
+
+.csv-table tr.csv-add .csv-ln {
+  color: var(--add);
+}
+
+.csv-table tr.csv-del .csv-ln {
+  color: var(--del);
+}
+
+.csv-table tr.csv-gap td {
+  padding: 4px 12px;
+  background: var(--bg-panel);
+  color: var(--fg-3);
+  font: var(--fs-xs) / 1.5 var(--font-ui);
+}
+
+/* In view however far the sheet is scrolled sideways: a cell that clipped
+   would be what the label sticks within. */
+.csv-table tr.csv-gap td {
+  overflow: visible;
+}
+
+.csv-table tr.csv-gap span {
+  display: inline-block;
+  position: sticky;
+  left: 12px;
+}
+
 .pdf-view {
   display: flex;
   flex-direction: column;
